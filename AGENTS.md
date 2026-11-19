@@ -1,0 +1,226 @@
+# lof-timer 开发指导（gpui-kit 分支）
+
+> 本文件是 `gpui-kit` 分支的开发指导，面向人类与 AI 协作者。
+>
+> **分支目标**：用 Rust + [gpui-kit](https://gpui-kit.com/)（GPUI 桌面 UI 框架）**重写整个前端**，
+> 移除 Vue / TypeScript / Vite / Tailwind / DaisyUI / Pinia 以及 Tauri WebView 技术栈，
+> 产出一个纯原生、无 JS 的 Windows 番茄时钟应用。
+> **旧实现保留在 `main` 分支**（本文 §2 的文件引用均指 main 分支代码），作为功能基线参考，不得直接修改 main。
+
+---
+
+## 1. 项目概述
+
+lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层环形进度展示、多主题切换、
+精简模式（小窗口常驻）、开机自启、系统托盘、提示音与完成通知。当前仅发布 Windows 版本。
+
+**旧技术栈（main）**：Vue 3 + TS + Vite + Tailwind CSS + DaisyUI（35 个内置主题）+ Pinia；Rust + Tauri 2.x
+（无边框透明窗口、托盘、系统通知、store 持久化、autostart、single-instance）。
+
+**新技术栈（本分支）**：
+- UI 层只依赖 `gpui-kit` crate（`use gpui_kit::*;`，组件在 `gpui_kit::component`），纯 Rust。
+- 系统能力（通知/自启/托盘/音频）通过**窄适配器模块**接入对应 Rust crate，平台差异收敛在适配层内
+  （见 §4、§7）。
+
+---
+
+## 2. 旧代码功能点清单（基线）
+
+| # | 功能 | 旧实现位置 | 说明 |
+|---|------|-----------|------|
+| F1 | 计时状态机：就绪→专注中⇄休息中→结束，暂停/恢复 | `src/stores/timerStore.ts`、`src/composables/useTimerLogic.ts` | 暂停时记录 `previousStatus`，恢复回原阶段；从「结束」再开始 = 全量重置 |
+| F2 | 1 秒倒计时 tick + 阶段自动切换 | `timerStore.startTimer`（`setInterval(…, 1000)`）+ `useTimerLogic.countdownHandler/switchStatus` | 休息结束后 `currentCycle++`，达上限→结束 |
+| F3 | 开始 / 暂停 / 重置按钮 + tooltip | `src/components/Buttons.vue`（完整模式）、`Navbar.vue`（精简模式） | 圆形 ghost 按钮 + 图标 |
+| F4 | 双层环形进度条：内圈粗=当前阶段进度，外圈细=循环总进度；中心显示 MM:SS 与 x/y | `src/App.vue`（progress/cycleProgress computed）、`RadialProgress.vue`、`Countdown.vue` | DaisyUI `.radial-progress` CSS 变量实现 |
+| F5 | 状态文字展示（就绪/专注中/休息中/暂停/结束） | `App.vue` + `src/types/timer.ts`（枚举值即中文文案） | — |
+| F6 | 设置面板：专注时间(5–60, step5) / 休息时间(5–25, step5) / 循环次数(1–10) 滑块；主题下拉；自启动开关；提示音开关；恢复默认；版本号 v1.0.x | `src/components/Settings.vue` | 右侧 drawer 抽屉，宽 80 (w-80=320px) |
+| F7 | 配置持久化：加载/保存、正整数校验与默认值兜底、滑块改动 500ms 防抖落盘 | `src/services/configService.ts`（Tauri store，Windows 路径 `%APPDATA%\cn.m19.lof-timer\settings.json`，key=`config`）、`Settings.vue`（useDebounceFn） | 默认值：25 / 5 / 4、theme=light、compact=false、sound=true；自启动状态以系统为准读回 |
+| F8 | 多主题切换（35 个 DaisyUI 内置主题，动态列表生成，`data-theme` 挂 `#app`） | `style.css`（daisyui themes: all）、`Settings.vue` | 默认 light；主题名即小写英文 |
+| F9 | 精简模式：切换后窗口 280×135 + 置顶 + 隐藏任务栏（正常 380×680），界面仅剩倒计时与悬停顶栏，设置持久化 | `App.vue`（watch(compact)）、`Navbar.vue` | — |
+| F10 | 顶部导航栏默认隐藏、鼠标移入淡入；含：重置/开始暂停(精简模式)、快进(dev)、切换模式、最小化、关闭 | `src/components/Navbar.vue` | v1.0.1 修复：窗口最小化→恢复后 hover 态不得残留 |
+| F11 | 无边框 + 透明背景窗口；点击非交互区域可拖动；启动时隐藏→显示并居中（防闪烁） | `tauri.conf.json`、`App.vue onMounted` | 拖拽需排除 button/input/select/label |
+| F12 | 动态窗口标题：暂停 / 「专注中 MM:SS」/「休息中 MM:SS」/ lof-timer | `App.vue windowTitle` + watch → `setTitle` | — |
+| F13 | 系统托盘：图标 tooltip "lof-timer"、菜单[退出]、左键双击→还原+显示+聚焦 | `src-tauri/src/lib.rs`（TrayIconBuilder） | — |
+| F14 | 单例模式：二次启动时聚焦已有主窗口 | `lib.rs`（tauri-plugin-single-instance） | — |
+| F15 | 开机自启开关（enable/disable/isEnabled） | `configService.ts setAutoStart/updateAutoStart` | Windows Run 注册表 |
+| F16 | 系统通知 + 权限请求：阶段切换/全部完成时弹通知，文案见 §5 | `src/services/notificationService.ts`、`useTimerLogic.ts` | — |
+| F17 | 提示音：focusEnd / breakEnd / totalCyclesEnd 三种音效，受「提示音」设置门控 | `src/services/audioService.ts`（HTMLAudioElement） | ⚠️ **仓库中没有任何 mp3 文件**（`public/audio/` 只有 README），当前发布版实际无声——重构时必须补齐音频资源并验证播放 |
+| F18 | 快进按钮：仅开发模式显示，将剩余时间置为 1s 以便快速测试阶段切换 | `Navbar.vue`（`import.meta.env.DEV`）+ `store.fastForward` | Rust 侧用 debug build 门控 |
+| F19 | 配置加载完成前显示骨架屏 | `App.vue v-if="!initialized"` + DaisyUI skeleton | — |
+
+---
+
+## 3. 迁移 TODO（优先级 P0→P4，难度 E=易 M=中 H=难）
+
+> 勾选规则：完成并自测通过后打 `[x]`。同一任务内「需核实」项见 §7。
+
+### P0 · 核心计时闭环（MVP，可独立运行）
+
+- [ ] **P0/E** 计时状态机 + start/pause/resume/reset —— `TimerStatus` 枚举、阶段切换、
+      `previousStatus` 快照恢复逻辑（F1）。tick 用 GPUI 异步任务实现（读 coding guides
+      "Async work and side effects" 选 `cx.spawn`/定时唤醒的正确姿势，**不要照搬 setInterval 语义**）
+- [ ] **P0/E** 状态文字 + MM:SS 倒计时文本 + x/y 循环计数显示（F3/F5）
+- [ ] **P0/M** 双层环形进度条自定义元素：内圈粗(当前阶段)+外圈细(总循环)，中心嵌套内容。
+      先评估 `gpui_kit::component::progress::ProgressCircle` 能否组合出双环，不行则按
+      coding guides "Custom elements" 写自定义 Element（paint 画弧线）（F4）。暂停时进度按
+      `previousStatus` 计算（§5）
+- [ ] **P0/E** 配置持久化：`toml + directories` crate → `%APPDATA%\cn.m19.lof-timer\config.toml`
+      （选型理由见 §4；备选 JSON=零迁移成本，不选 SQLite/YAML）；沿用旧字段名与取值范围/默认值（F7），
+      `#[serde(default)]` + 校验纯函数便于单测；落盘走「同目录临时文件 + rename」原子写。
+      一次性迁移：无 config.toml 且存在旧 `settings.json`(key=`config`) 时读取并转写新格式（可选加分项）
+- [ ] **P0/M** 设置面板：3× Slider + Select(主题) + Switch×2(自启动/提示音) + 恢复默认按钮 + 版本号；
+      滑块改动 ~500ms 防抖落盘，开关类立即落盘（F6）。组件全有现成的（`slider/select/switch/button`），
+      注意 stateful 组件要持有 `Entity<State>`
+
+### P1 · 提醒与系统集成
+
+- [ ] **P1/E** 应用内通知兜底：阶段切换/完成时用 `window.push_notification(...)`（gpui-kit WindowExt），
+      文案沿用 §5。此项可先行交付，替代 OS Toast
+- [ ] **P1/H** Windows 系统级 Toast 通知：调研外部 crate / `windows` API；注意旧实现有权限请求流程，
+      原生方案语义不同，允许降级为「应用内通知 + 提示音」并在 UI 上说明（F16）
+- [ ] **P1/E~M** 开机自启：Windows Run 注册表读写（`winreg` 或 `autostart` crate），启动时读回真实状态；
+      run key 名称沿用旧值以便覆盖升级旧版本（F15）
+
+### P2 · 窗口与外壳行为
+
+- [ ] **P2/M~H** 无边框窗口 + 拖拽区域：需核实 GPUI Windows 平台的 frameless/dragging 支持方式
+      （§7），拖拽排除交互元素（F11）
+- [ ] **P2/H** 透明背景窗口：旧版 `decorations:false + transparent:true`。需核实 GPUI 透明度支持；
+      不支持则降级为不透明主题色背景并在 §5 行为差异中记录（F11/F8）
+- [ ] **P2/M~H** 精简模式：运行时切换窗口尺寸 380×680 ⇄ 280×135 + 置顶 + 隐藏任务栏；
+      精简界面 = 仅倒计时 + 悬停顶栏（重置/开始暂停/快进(dev)）（F9）。平台 API 需核实（§7）
+- [ ] **P2/E~M** 悬停顶栏：默认透明、移入淡入，含 模式切换 / 最小化 / 关闭；修复「恢复后 hover 残留」
+      （监听窗口 focus/restore 事件重置 hover 态）（F10）
+- [ ] **P2/M** 最小化 / 还原 / 关闭窗口动作与 close 事件处理（需核实 GPUI API，§7）
+- [ ] **P2/H** 系统托盘：`tray-icon` crate + 独立消息循环线程；图标、菜单[退出]、左键双击→
+      还原+显示+聚焦（F13）。图标复用 `src-tauri/icons/icon.ico/png`
+- [ ] **P2/E~M** 单例模式：Windows 命名互斥量保证单实例；「二次启动聚焦已有窗口」需跨进程 IPC
+      （命名管道），可拆为两步：先做锁，再做激活（F14）
+- [ ] **P2/E** 动态窗口标题（规则见 §5），API 需核实（§7）（F12）
+
+### P3 · 主题与打磨
+
+- [ ] **P3/E~M** 主题系统：**直接采用 gpui-kit 自带的成套主题方案**（`cx.theme()` tokens + `Theme::change`/命名主题），
+      **不 1:1 复刻 DaisyUI 的 35 个主题**（F8）；默认 light；主题下拉列出 gpui-kit 可用主题并动态生成，保持旧交互（选择即切换 + 持久化）
+- [ ] **P3/E** 配置加载骨架屏（`gpui_kit::component::skeleton`）（F19）
+- [ ] **P3/E** 快进按钮：仅 debug build 显示，剩余置 1s（F18）
+
+### P4 · 收尾与发布
+
+- [ ] **P4/M** CI/Release 重写：替换旧 `.github/workflows/ci.yml` 的 tauri-action 流程为
+      cargo fmt/clippy(-D warnings) + Windows 构建；NSIS 安装包或裸 exe（可先裸 exe）；
+      应用标识沿用 `cn.m19.lof-timer`，保证与旧版本的自启项/数据目录兼容
+- [ ] **P4/E** 功能对齐后删除旧前端文件：`src/`、`index.html`、`package.json`、`pnpm-lock.yaml`、
+      `vite.config.ts`、tsconfig、`src-tauri/`(保留 icons 已迁移部分)、Tailwind/DaisyUI 配置；
+      更新 README（技术栈/目录结构/开发命令）与 CHANGELOG
+- [ ] **P4/E** 提示音播放（最低优先级，最后处理）：`rodio` crate 适配器，按设置门控；需补齐 3 个 mp3 资源（F17），
+      选音标准见旧 `public/audio/README.md`（1–3s、音量适中）；发布前验证文件存在与播放成功/失败路径
+
+---
+
+## 4. 技术映射：旧能力 → 新方案
+
+| 旧能力 | 旧实现 | 新方案 | 难度 | 备注 |
+|--------|--------|--------|------|------|
+| UI 组件 | Vue + DaisyUI/Tailwind | `gpui_kit::component`（Button/Slider/Select/Switch/Tooltip/Settings…） | — | 见 skill 组件目录；stateful 组件持 `Entity<State>` |
+| 状态管理 | Pinia store | GPUI `Entity<T>` + 视图订阅；计时器作为独立 state entity，视图经 `cx.notify` 刷新 | M | 遵守 coding guides "State ownership" |
+| 配置存储 | tauri-plugin-store（settings.json, JSON） | `toml` + `directories` crate → `%APPDATA%\cn.m19.lof-timer\config.toml`（少量扁平配置选 TOML：注释自解释、报错带行列；JSON 为备选，SQLite/YAML 不推荐） | E | 字段名沿用旧 schema；首启一次性从旧 JSON 迁移 |
+| 通知 | tauri-plugin-notification | 兜底：`window.push_notification`；进阶：OS Toast（外部 crate） | E/H | 先兜底后进阶 |
+| 提示音 | HTMLAudioElement + mp3 | `rodio` + assets 目录 | E | **资源缺失，需补齐** |
+| 自启动 | tauri-plugin-autostart | winreg/autostart crate（HKCU Run） | E~M | run key 名称沿用旧值 |
+| 单例 | tauri-plugin-single-instance | Windows 命名互斥量 (+可选命名管道激活) | E~M | — |
+| 托盘 | Tauri TrayIconBuilder | `tray-icon` crate + 独立消息线程 | H | — |
+| 窗口控制 | `@tauri-apps/api/window`: setTitle/setSize/setAlwaysOnTop/setSkipTaskbar/minimize/close/startDragging/show/center/focus | GPUI Window / platform 层 API —— **全部需对照真实源码核实**（§7），禁止臆造签名 | — | 逐项落地 |
+| 计时 tick | setInterval(1000ms) | GPUI 异步任务定时唤醒 | M | 读 coding guides Async 章节定方案 |
+
+---
+
+## 5. 必须保留的行为细节（回归测试点）
+
+- **阶段切换消息与音效**（文案逐字沿用）：
+  - 专注→休息：通知「专注时间结束 / 开始休息 ~」+ `focusEnd` 音
+  - 休息→专注：通知「休息时间结束 / 开始专注 ~」+ `breakEnd` 音
+  - 全部完成：通知「所有循环完成 / 恭喜完成专注~」+ `totalCyclesEnd` 音
+  - 音效仅在「提示音」设置开启时播放；通知失败静默降级（旧实现 catch 后仅打日志）
+- **循环计数**：每次休息结束时 `currentCycle++`，再判断是否 ≥ totalCycles → FINISHED；
+  UI 显示 `min(current, total)/total`
+- **暂停/恢复**：进度环按 `previousStatus`（而非 PAUSED）计算分母；恢复到原阶段继续计时
+- **从 FINISHED 开始** = 重置全部运行时状态后进入专注
+- **运行中改配置**：调小专注/休息时间 → 剩余时间 clamp 到新上限（不延长）；
+  循环次数调到小于已完成数 → 立即 FINISHED 并停止 tick
+- **取值范围与默认值**：focus 5–60 step 5（默认25）、break 5–25 step 5（默认5）、cycles 1–10（默认4）；
+  theme=light、compact=false、sound=true；加载时对非正整数回退默认值
+- **防抖**：滑块类设置 ~500ms 防抖落盘；开关类立即落盘
+- **窗口标题规则**：PAUSED→`暂停`；FOCUSING→`专注中 MM:SS`；BREAKING→`休息中 MM:SS`；其他→`lof-timer`
+- **hover 顶栏**：最小化→恢复后 hover 态必须重置（v1.0.1 bugfix，勿回归）
+- **拖拽排除**：button / input / select / label 上不触发窗口拖动
+- **已知差异记录位**：若透明窗口/OS Toast 无法对齐旧行为，在此节追加「差异说明」小节
+
+---
+
+## 6. 开发规范与资料（写代码前必读）
+
+**gpui-kit skill（本机已安装，路径）**：`C:\Users\Administrator\.agents\skills\gpui-kit\SKILL.md`
+- **Coding Guides（规范性要求，非参考建议）**：该目录下 `references/coding-guides.md`。
+  新模块/新功能先读 "Architecture at a glance" + "Rules for coding agents"，再读对应章节。
+- **Design Guides**：skill `gpui-kit-design-guides`；未安装时取 `https://gpui-kit.com/docs/design-guides.md`
+- 组件 API 不确定时取文档：`https://gpui-kit.com/component/{name}.md`（如 `slider.md`、`select.md`）；
+  任务页索引：`https://gpui-kit.com/llms.txt`
+- **官方 Rust 文档库（API 查询）**：`https://docs.rs/gpui-kit` —— API 签名以它 + 本地 crate 源码交叉核对为准，
+   skill 示例与 docs.rs 冲突时以 docs.rs（对应版本）为准；最新版本见 https://crates.io/crates/gpui-kit
+   （当前最新 **0.10.0**）
+
+**硬性规则（摘自 skill Non-negotiables）**：
+1. **永不臆造 API** —— 先查 docs.rs 官方文档 + 本地 crate 源码确认真实签名，再写代码。
+   不得按 React/CSS/旧 GPUI 的类比翻译出"看起来像"的方法（最常见失败模式）
+2. UI 只依赖 `gpui-kit`；行为归框架、表现归应用，不要在组件层塞颜色布局、也不要在应用样式里塞交互
+3. 重复元素必须用**领域派生的稳定 `ElementId`**，禁止列表下标做 id
+4. 公共类型不暴露可变字段（builder + reader 方法）；跨模块数据走构造器/读取器
+5. `cx` 专指 GPUI Context，其他上下文按内容命名
+6. stateful 组件：视图持有 `Entity<State>`，订阅句柄保存在属主视图中（勿放构造函数局部变量）
+
+**测试策略**：
+- 纯逻辑单测：状态机迁移、配置校验/clamp、进度百分比计算（不依赖 UI）
+- UI 集成测试：`#[gpui_kit::test]` + `TestAppContext`，渲染真实组件并模拟点击，断言计时流程
+  （start→tick→暂停→恢复→阶段切换）。细节见 skill `references/gpui/test.md`
+
+**代码风格**：rustfmt + clippy `-D warnings`（与旧 CI 一致）；中文注释沿用项目习惯。
+
+---
+
+## 7. API 核实清单（实现前必须经 docs.rs 官方文档 + 本地 crate 源码交叉确认，禁止猜测）
+
+- [ ] `WindowOptions`：无边框(decorations)、透明(transparency)在 Windows 的支持字段
+- [ ] 运行时改窗口尺寸（精简模式切换）、`set_always_on_top`、隐藏任务栏(skip taskbar)
+- [ ] 最小化 / 还原 / 关闭动作；应用如何拦截 close 事件
+- [ ] frameless 窗口的拖拽机制（drag region / start dragging）
+- [ ] `set_window_title`（动态标题）
+- [ ] 周期 tick 的推荐模式：coding guides "Async work and side effects"（`cx.spawn` vs
+      `background_spawn`、1s 定时唤醒的正确写法）
+- [ ] gpui-kit 自带主题/模式清单（供下拉列表）、`Theme::change`/命名主题切换 API（直接复用其主题，无需自建色板）
+- [ ] `ProgressCircle` API：能否双环嵌套、颜色/粗细定制
+
+---
+
+## 8. 构建 / 发布备注
+
+- 旧 CI：`.github/workflows/ci.yml`，tag `v*` 触发，tauri-action 出 NSIS（简中），产物在
+  `src-tauri/target/release/bundle/*/*`。新分支按 §3 P4 重写
+- 应用标识沿用 **`cn.m19.lof-timer`**（自启 run key、`%APPDATA%` 目录兼容旧版本升级）
+- 图标复用 `src-tauri/icons/`（icon.ico / png 系列）；托盘与安装程序共用
+- ⚠️ 音频资源缺失：需新增 `focusEnd.mp3` / `breakEnd.mp3` / `totalCyclesEnd.mp3`
+  （选音要求见旧 `public/audio/README.md`），放入新 crate assets 并在 CI 中校验存在
+
+---
+
+## 9. 快速参考
+
+```text
+分支:      gpui-kit（基于 main@v1.0.x）
+UI 依赖:   gpui-kit = "0.10"（当前最新 0.10.0；含 GPUI、component、base、assets）
+API 查询:  skill + docs.rs 官方文档库 https://docs.rs/gpui-kit（签名以此为准）/ crates.io 查版本
+入口形态:  gpui_kit::application().with_assets(...).run(|cx| { gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions…, cx, |w, cx| cx.new(|_| AppView)) })
+完整可运行骨架: skill references/recipes.md（tested application recipe）
+旧功能基线:  main 分支 src/ + src-tauri/src/lib.rs
+```
