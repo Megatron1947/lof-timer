@@ -1,4 +1,4 @@
-# <img src="src-tauri/icons/icon.png" width="32" height="32" alt="lof-timer"> lof-timer
+# <img src="assets/icons/icon.png" width="32" height="32" alt="lof-timer"> lof-timer
 
 一个基于 Tauri 开发的番茄时钟小工具, 帮助你保持专注, 提高工作效率. (暂时只提供 Windows 版本)
 

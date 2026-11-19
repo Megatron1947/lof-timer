@@ -26,6 +26,9 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ## 2. 旧代码功能点清单（基线）
 
+> 下表「旧实现位置」均在 **main 分支**——本分支已删除旧栈文件，仅供参照：`git show main:<path>` 或 IDE 切分支查看。
+> 新版本无需 1:1 复刻 UI/交互，但**行为语义必须保留**。
+
 | # | 功能 | 旧实现位置 | 说明 |
 |---|------|-----------|------|
 | F1 | 计时状态机：就绪→专注中⇄休息中→结束，暂停/恢复 | `src/stores/timerStore.ts`、`src/composables/useTimerLogic.ts` | 暂停时记录 `previousStatus`，恢复回原阶段；从「结束」再开始 = 全量重置 |
@@ -44,7 +47,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 | F14 | 单例模式：二次启动时聚焦已有主窗口 | `lib.rs`（tauri-plugin-single-instance） | — |
 | F15 | 开机自启开关（enable/disable/isEnabled） | `configService.ts setAutoStart/updateAutoStart` | Windows Run 注册表 |
 | F16 | 系统通知 + 权限请求：阶段切换/全部完成时弹通知，文案见 §5 | `src/services/notificationService.ts`、`useTimerLogic.ts` | — |
-| F17 | 提示音：focusEnd / breakEnd / totalCyclesEnd 三种音效，受「提示音」设置门控 | `src/services/audioService.ts`（HTMLAudioElement） | ⚠️ **仓库中没有任何 mp3 文件**（`public/audio/` 只有 README），当前发布版实际无声——重构时必须补齐音频资源并验证播放 |
+| F17 | 提示音：focusEnd / breakEnd / totalCyclesEnd 三种音效，受「提示音」设置门控 | `src/services/audioService.ts`（HTMLAudioElement） | ⚠️ **旧仓库 `public/audio/` 无任何 mp3（仅 README）**，当前发布版实际无声——新分支必须补齐三种音效（选音标准见 `assets/audio/README.md`）并验证播放 |
 | F18 | 快进按钮：仅开发模式显示，将剩余时间置为 1s 以便快速测试阶段切换 | `Navbar.vue`（`import.meta.env.DEV`）+ `store.fastForward` | Rust 侧用 debug build 门控 |
 | F19 | 配置加载完成前显示骨架屏 | `App.vue v-if="!initialized"` + DaisyUI skeleton | — |
 
@@ -93,7 +96,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       （监听窗口 focus/restore 事件重置 hover 态）（F10）
 - [ ] **P2/M** 最小化 / 还原 / 关闭窗口动作与 close 事件处理（需核实 GPUI API，§7）
 - [ ] **P2/H** 系统托盘：`tray-icon` crate + 独立消息循环线程；图标、菜单[退出]、左键双击→
-      还原+显示+聚焦（F13）。图标复用 `src-tauri/icons/icon.ico/png`
+      还原+显示+聚焦（F13）。图标复用 `assets/icons/`（icon.ico / png 系列）
 - [ ] **P2/E~M** 单例模式：Windows 命名互斥量保证单实例；「二次启动聚焦已有窗口」需跨进程 IPC
       （命名管道），可拆为两步：先做锁，再做激活（F14）
 - [ ] **P2/E** 动态窗口标题（规则见 §5），API 需核实（§7）（F12）
@@ -107,14 +110,16 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ### P4 · 收尾与发布
 
-- [ ] **P4/M** CI/Release 重写：替换旧 `.github/workflows/ci.yml` 的 tauri-action 流程为
-      cargo fmt/clippy(-D warnings) + Windows 构建；NSIS 安装包或裸 exe（可先裸 exe）；
+> ✅ **前置步骤已完成**（分支初始清理提交）：删除全部旧栈文件（`src/`、`index.html`、`package.json`、
+> pnpm-lock / vite / tsconfig / prettier 配置、`public/`(audio README → `assets/audio/README.md`)、`src-tauri/`
+> (icons → `assets/icons/`，含 2048px 源图)、`.run/`、旧 ci.yml)；保留：`assets/`、`screenshots/`、CHANGELOG、LICENSE。
+
+- [ ] **P4/M** CI/Release 新建（旧 ci.yml 已随前端移除，历史可见 git）：cargo fmt/clippy(-D warnings) + cargo test +
+      Windows 构建；NSIS 安装包或裸 exe（可先裸 exe）；tag `v*` 触发发布沿用旧习惯；
       应用标识沿用 `cn.m19.lof-timer`，保证与旧版本的自启项/数据目录兼容
-- [ ] **P4/E** 功能对齐后删除旧前端文件：`src/`、`index.html`、`package.json`、`pnpm-lock.yaml`、
-      `vite.config.ts`、tsconfig、`src-tauri/`(保留 icons 已迁移部分)、Tailwind/DaisyUI 配置；
-      更新 README（技术栈/目录结构/开发命令）与 CHANGELOG
+- [ ] **P4/E** 更新 README（技术栈/目录结构/开发命令，当前仍为旧栈描述）与 CHANGELOG
 - [ ] **P4/E** 提示音播放（最低优先级，最后处理）：`rodio` crate 适配器，按设置门控；需补齐 3 个 mp3 资源（F17），
-      选音标准见旧 `public/audio/README.md`（1–3s、音量适中）；发布前验证文件存在与播放成功/失败路径
+      选音标准见 `assets/audio/README.md`（1–3s、音量适中）；发布前验证文件存在与播放成功/失败路径
 
 ---
 
@@ -204,12 +209,11 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ## 8. 构建 / 发布备注
 
-- 旧 CI：`.github/workflows/ci.yml`，tag `v*` 触发，tauri-action 出 NSIS（简中），产物在
-  `src-tauri/target/release/bundle/*/*`。新分支按 §3 P4 重写
+- 旧 CI（tauri-action，tag `v*`，NSIS 简中）已随前端移除，细节查 git 历史；新版按 §3 P4/M 新建
 - 应用标识沿用 **`cn.m19.lof-timer`**（自启 run key、`%APPDATA%` 目录兼容旧版本升级）
-- 图标复用 `src-tauri/icons/`（icon.ico / png 系列）；托盘与安装程序共用
+- 图标复用 `assets/icons/`（icon.ico / png 系列 + 2048px 源图 app-icon.png）；托盘与安装程序共用
 - ⚠️ 音频资源缺失：需新增 `focusEnd.mp3` / `breakEnd.mp3` / `totalCyclesEnd.mp3`
-  （选音要求见旧 `public/audio/README.md`），放入新 crate assets 并在 CI 中校验存在
+  （选音要求见 `assets/audio/README.md`），放入新 crate assets 并在 CI 中校验存在
 
 ---
 
@@ -222,5 +226,6 @@ API 查询:  skill + docs.rs 官方文档库 https://docs.rs/gpui-kit（签名�
 入口形态:  gpui_kit::application().with_assets(...).run(|cx| { gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions…, cx, |w, cx| cx.new(|_| AppView)) })
 完整可运行骨架: skill references/recipes.md（tested application recipe）
-旧功能基线:  main 分支 src/ + src-tauri/src/lib.rs
+资源目录:    assets/icons（托盘/安装包图标，含 2048px 源图）· assets/audio/README.md（选音标准）
+旧功能基线:  main 分支 `git show main:<path>` / IDE 切分支查看
 ```
