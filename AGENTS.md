@@ -221,7 +221,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ```text
 分支:      gpui-kit（基于 main@v1.0.x）
-UI 依赖:   gpui-kit = "0.10"（当前最新 0.10.0；含 GPUI、component、base、assets）
+UI 依赖:   gpui-kit = "0.10.0"（含 GPUI、component、base、assets）
 API 查询:  skill + docs.rs 官方文档库 https://docs.rs/gpui-kit（签名以此为准）/ crates.io 查版本
 入口形态:  gpui_kit::application().with_assets(...).run(|cx| { gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions…, cx, |w, cx| cx.new(|_| AppView)) })
