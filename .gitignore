@@ -25,4 +25,5 @@ dist-ssr
 
 .trae/
 .opencode/
+.pi/
 .sisyphus/
