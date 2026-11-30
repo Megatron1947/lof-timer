@@ -27,3 +27,8 @@ dist-ssr
 .opencode/
 .pi/
 .sisyphus/
+
+
+# Added by cargo
+
+/target
