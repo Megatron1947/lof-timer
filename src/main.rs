@@ -6,17 +6,37 @@ use gpui_kit::*;
 
 fn main() {
     application().with_assets(assets::Assets).run(|cx| {
-        // 初始化必须在使用任何组件之前执行 (coding guides: Bootstrap and root ownership).
         init(cx);
 
-        // 窗口尺寸沿用旧版 Tauri 配置 (380x680, 见 main 分支 tauri.conf.json),
-        // GPUI 默认窗口为 1536x1095, 直接超出小屏显示区域, 必须显式指定.
+        // 窗口尺寸: 旧版 Tauri 写死 380x680, 但在小屏 / 高 DPI (Windows 缩放) 下会超出可视区.
+        // 改为按「主显示器可见区域」动态计算 —— 取宽度的 ~45%、高度的 ~62%, 并分别封顶在
+        // 380x660 (≈旧版尺寸). 这样窗口永远不会超过屏幕, 同时在常规屏幕上保持接近旧版的观感.
+        let (width, height) = {
+            let fallback = (px(340.), px(580.));
+            match cx.primary_display().map(|d| d.visible_bounds()) {
+                Some(vb) if vb.size.width > Pixels::ZERO && vb.size.height > Pixels::ZERO => {
+                    // 宽度不超过屏幕的 45%, 高度不超过屏幕的 62%, 且各自封顶在旧版尺寸附近.
+                    (
+                        min_px(vb.size.width * 0.45, px(380.)),
+                        min_px(vb.size.height * 0.62, px(660.)),
+                    )
+                }
+                // 无显示器信息或尺寸为 0 时退回一个稳妥的小尺寸.
+                _ => fallback,
+            }
+        };
+
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(380.), px(680.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(width, height), cx)),
             ..Default::default()
         };
 
         open_window(options, cx, |_window, cx| cx.new(app_view::AppView::new))
             .expect("打开主窗口失败");
     });
+}
+
+/// 取两者中较小者 (用于把按屏幕比例算出的尺寸约束在合理上限内).
+fn min_px(a: Pixels, b: Pixels) -> Pixels {
+    a.min(b)
 }
