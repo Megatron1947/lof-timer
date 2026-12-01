@@ -3,6 +3,7 @@
 //! S1 阶段目标: 只搭静态布局容器 —— 「状态文字 / 环形进度 / 按钮」三区块垂直居中,
 //! 设置面板为右侧覆盖抽屉 (对齐旧版 DaisyUI drawer-end); 全部用占位文案验证布局, 暂不接任何状态与事件.
 
+use crate::radial_progress::RadialProgress;
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{
     Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
@@ -49,16 +50,22 @@ impl Render for AppView {
                             .text_color(theme.foreground.opacity(0.8))
                             .child("就绪"),
                     )
-                    // S3/S4: 环形进度区, 用圆形边框示意, 中心留白给倒计时.
+                    // S3/S4: 双层环形进度 + 中心倒计时.
+                    // 外圈细环 = 循环总进度 (accent); 内圈粗环 = 当前阶段进度 (primary);
+                    // 两圈直径不同形成清晰间隙; 静态值: 内环 75% / 外环 25%;
+                    // 尺寸沿用旧版比例 (环形 ≈336px 占满 380 宽窗口, 倒计时 96px).
                     .child(
-                        div()
-                            .size(px(280.))
-                            .rounded(px(9999.))
-                            .border(px(6.))
-                            .border_color(theme.border)
-                            .items_center()
-                            .justify_center()
-                            .child("环形进度区（S3 占位）"),
+                        RadialProgress::new(25.)
+                            .size(px(372.))
+                            .thickness(px(4.))
+                            .color(theme.accent)
+                            .child(
+                                RadialProgress::new(75.)
+                                    .size(px(340.))
+                                    .thickness(px(20.))
+                                    .color(theme.primary)
+                                    .child(center_countdown(theme)),
+                            ),
                     )
                     // S5: 按钮行, 三个圆形占位.
                     .child(
@@ -89,6 +96,34 @@ impl Render for AppView {
                     .child("设置面板（S6-S8 占位）"),
             )
     }
+}
+
+/// S4: 环心倒计时 —— 大号等宽加粗 MM:SS (primary) + 下方 x/y 循环计数 (accent).
+/// 静态值, 对齐旧版 `Countdown.vue` (text-8xl font-bold mono / text-4xl accent).
+fn center_countdown(theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        // MM:SS, 96px (text-8xl) 等宽加粗.
+        .child(
+            div()
+                .text_size(px(96.))
+                .font_weight(FontWeight::BOLD)
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.primary)
+                .child("25:00"),
+        )
+        // x/y 循环计数, 36px (text-4xl).
+        .child(
+            div()
+                .text_size(px(36.))
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.accent)
+                .child("1/4"),
+        )
 }
 
 /// S5 前的圆形按钮占位.

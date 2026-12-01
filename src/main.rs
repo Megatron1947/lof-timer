@@ -1,5 +1,6 @@
 //! lof-timer 应用入口: 初始化 gpui-kit, 打开主窗口并挂载 AppView.
 mod app_view;
+pub mod radial_progress;
 
 use gpui_kit::*;
 
