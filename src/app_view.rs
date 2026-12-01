@@ -1,26 +1,63 @@
 //! 主视图: lof-timer 的根视图, 负责组装各区块 (S1–S8).
 //!
-//! S1 阶段目标: 只搭静态布局容器 —— 「状态文字 / 环形进度 / 按钮」三区块垂直居中,
-//! 设置面板为右侧覆盖抽屉 (对齐旧版 DaisyUI drawer-end); 全部用占位文案验证布局, 暂不接任何状态与事件.
+//! S1–S6 阶段目标: 「状态文字 / 环形进度 / 按钮」三区块垂直居中 + 设置面板右侧覆盖抽屉
+//! (对齐旧版 DaisyUI drawer-end). S6 起滑块为真实 stateful 组件, 拖动即时更新当前值展示;
+//! 落盘持久化属于「配置持久化」任务, 此处不处理.
 
 use crate::radial_progress::RadialProgress;
-use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::slider::{Slider, SliderState};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme};
 use gpui_kit::{
-    Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    Render, Styled as _, Window, div, px,
 };
 
-/// 主视图 (静态骨架).
-pub struct AppView;
+/// 主视图 (S1–S6: 静态骨架 + 设置面板滑块).
+pub struct AppView {
+    /// S6: 三个滑块的 stateful 状态 —— 由视图持有 Entity, 拖动时组件内部自行 notify 刷新.
+    focus_minutes: Entity<SliderState>,
+    break_minutes: Entity<SliderState>,
+    total_cycles: Entity<SliderState>,
+}
 
 impl AppView {
-    /// S1 静态骨架不依赖窗口; S6 引入 stateful 组件 (Slider/Select) 时再改为 `new_in(window, cx)`.
-    pub fn new(_: &mut Context<Self>) -> Self {
-        Self
+    /// S6: 创建三个 SliderState (取值范围/步进/默认值沿用旧版 F7):
+    /// 专注 5–60 step5 默认 25; 休息 5–25 step5 默认 5; 循环 1–10 默认 4.
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let focus_minutes = cx.new(|_| {
+            SliderState::new()
+                .min(5.)
+                .max(60.)
+                .step(5.)
+                .default_value(25.)
+        });
+        let break_minutes = cx.new(|_| {
+            SliderState::new()
+                .min(5.)
+                .max(25.)
+                .step(5.)
+                .default_value(5.)
+        });
+        let total_cycles = cx.new(|_cx| SliderState::new().min(1.).max(10.).default_value(4.));
+
+        Self {
+            focus_minutes,
+            break_minutes,
+            total_cycles,
+        }
     }
 }
 
 impl Render for AppView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 先取出滑块当前值 (不可变读, 立即结束), 再借用主题构建元素;
+        // 设置面板/滑块的辅助函数已不再需要 cx, 无借用冲突.
+        let focus_value = self.focus_minutes.read(cx).value().end() as u32;
+        let break_value = self.break_minutes.read(cx).value().end() as u32;
+        let cycles_value = self.total_cycles.read(cx).value().end() as u32;
+
         let theme = cx.theme();
 
         div()
@@ -40,7 +77,7 @@ impl Render for AppView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(48.))
+                    .gap(px(28.))
                     // S2: 状态文字, 「就绪」大字置于环形上方
                     // (旧版: text-3xl font-medium, 前景色 80% 不透明度).
                     .child(
@@ -53,48 +90,55 @@ impl Render for AppView {
                     // S3/S4: 双层环形进度 + 中心倒计时.
                     // 外圈细环 = 循环总进度 (accent); 内圈粗环 = 当前阶段进度 (primary);
                     // 两圈直径不同形成清晰间隙; 静态值: 内环 75% / 外环 25%;
-                    // 尺寸沿用旧版比例 (环形 ≈336px 占满 380 宽窗口, 倒计时 96px).
+                    // 尺寸按缩小后的窗口等比下调 (外环 280px, 倒计时 72px), 保证放得下.
                     .child(
                         RadialProgress::new(25.)
-                            .size(px(372.))
+                            .size(px(280.))
                             .thickness(px(4.))
                             .color(theme.accent)
                             .child(
                                 RadialProgress::new(75.)
-                                    .size(px(340.))
-                                    .thickness(px(20.))
+                                    .size(px(256.))
+                                    .thickness(px(16.))
                                     .color(theme.primary)
                                     .child(center_countdown(theme)),
                             ),
                     )
-                    // S5: 按钮行, 三个圆形占位.
+                    // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始/设置」.
+                    // 旧版 w-18/h-18(=72px); 窗口缩小后下调至 56px; 点击暂只 println (S5 静态阶段).
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .gap(px(16.))
                             .items_center()
-                            .child(circle_placeholder(theme, "重置"))
-                            .child(circle_placeholder(theme, "开始/暂停"))
-                            .child(circle_placeholder(theme, "设置")),
+                            .child(icon_button("reset", IconName::RefreshCw, "重置"))
+                            .child(icon_button("start-pause", IconName::Play, "开始/暂停"))
+                            .child(icon_button("settings", IconName::Settings, "设置")),
                     ),
             )
-            // 右侧: 设置面板占位 (S6–S8 逐步填充), 旧版宽度 w-80 = 320px,
-            // drawer-end 抽屉覆盖主区, 不挤压计时内容.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(px(320.))
-                    .border_l(px(1.))
-                    .border_color(theme.border)
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.))
-                    .child("设置面板（S6-S8 占位）"),
-            )
+            // 右侧: 设置面板 (S6 滑块已接入, S7/S8 待填充). 旧版宽度 w-80 = 320px,
+            // drawer-end 抽屉覆盖主区, 不挤压计时内容; 窗口缩小后下调至 240px.
+            .child(settings_panel(
+                theme,
+                [
+                    SliderSpec {
+                        label: "专注时间",
+                        value: focus_value,
+                        state: &self.focus_minutes,
+                    },
+                    SliderSpec {
+                        label: "休息时间",
+                        value: break_value,
+                        state: &self.break_minutes,
+                    },
+                    SliderSpec {
+                        label: "循环次数",
+                        value: cycles_value,
+                        state: &self.total_cycles,
+                    },
+                ],
+            ))
     }
 }
 
@@ -107,34 +151,120 @@ fn center_countdown(theme: &Theme) -> impl IntoElement {
         .items_center()
         .justify_center()
         .gap(px(4.))
-        // MM:SS, 96px (text-8xl) 等宽加粗.
+        // MM:SS, 72px 等宽加粗 (原 text-8xl=96px, 窗口缩小后等比下调).
         .child(
             div()
-                .text_size(px(96.))
+                .text_size(px(72.))
                 .font_weight(FontWeight::BOLD)
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.primary)
                 .child("25:00"),
         )
-        // x/y 循环计数, 36px (text-4xl).
+        // x/y 循环计数, 26px.
         .child(
             div()
-                .text_size(px(36.))
+                .text_size(px(26.))
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.accent)
                 .child("1/4"),
         )
 }
 
-/// S5 前的圆形按钮占位.
-fn circle_placeholder(theme: &Theme, label: &'static str) -> impl IntoElement {
+/// S6: 单个滑块行的展示参数 (label + 当前值) 与状态句柄.
+struct SliderSpec<'a> {
+    label: &'static str,
+    value: u32,
+    state: &'a Entity<SliderState>,
+}
+
+/// S6: 设置面板 —— 「设置」标题 + 3× Slider (label + 当前值展示),
+/// 布局对齐旧版 Settings.vue 抽屉 (bg-base-200, 宽度见调用方).
+/// S7/S8 (主题下拉/开关/恢复默认) 后续填充.
+fn settings_panel(theme: &Theme, rows: [SliderSpec<'_>; 3]) -> impl IntoElement {
+    // 先取出各行 (不借用 cx), 再流式组装.
+    let focus_row = slider_row(rows[0].label, rows[0].value, rows[0].state);
+    let break_row = slider_row(rows[1].label, rows[1].value, rows[1].state);
+    let cycles_row = slider_row(rows[2].label, rows[2].value, rows[2].state);
+
     div()
-        .size(px(72.))
-        .rounded(px(9999.))
-        .border(px(1.))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(240.))
+        .border_l(px(1.))
         .border_color(theme.border)
-        .items_center()
-        .justify_center()
-        .text_sm()
-        .child(label)
+        // 旧版抽屉底色 bg-base-200, 这里用背景色 92% 不透明度近似.
+        .bg(theme.background.opacity(0.92))
+        .flex()
+        .flex_col()
+        .items_stretch()
+        .p(px(16.))
+        // 标题行: 「设置」+ 版本号 (S8 再补全).
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .items_center()
+                .mb(px(16.))
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.primary)
+                        .child("设置"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.foreground.opacity(0.5))
+                        .child("v1.0.x"),
+                ),
+        )
+        // 专注时间: 5–60, step 5, 默认 25.
+        .child(focus_row)
+        // 休息时间: 5–25, step 5, 默认 5.
+        .child(break_row)
+        // 循环次数: 1–10, 默认 4.
+        .child(cycles_row)
+}
+
+/// S6: 单个滑块行 —— label + 当前值 (右对齐加粗), 下方 Slider
+/// (Slider 轨道/拇指颜色由组件内部从当前主题读取, 无需外部传入).
+fn slider_row(label: &'static str, value: u32, state: &Entity<SliderState>) -> impl IntoElement {
+    div()
+        .mb(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .items_center()
+                .mb(px(4.))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                .child(
+                    // 当前值展示: 拖动时 SliderState notify, 视图重渲染即时刷新.
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{value}")),
+                ),
+        )
+        // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
+        .child(Slider::new(state).accessibility_label(label.to_string()))
+}
+
+/// S5: ghost 圆形图标按钮 + tooltip. `id`/`icon`/`tip` 均为静态, 闭包不捕获参数.
+fn icon_button(id: &'static str, icon: IconName, tip: &'static str) -> impl IntoElement {
+    Button::new(id)
+        .ghost()
+        .icon(icon)
+        .tooltip(tip)
+        .with_size(px(56.))
+        .rounded(px(9999.))
+        // S5 静态阶段: 点击仅打日志, 后续接入状态机时改为真实动作.
+        .on_click(|_event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+            println!("[lof-timer] button clicked (S5 placeholder)");
+        })
 }
