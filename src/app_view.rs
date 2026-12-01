@@ -4,7 +4,9 @@
 //! 设置面板为右侧覆盖抽屉 (对齐旧版 DaisyUI drawer-end); 全部用占位文案验证布局, 暂不接任何状态与事件.
 
 use gpui_kit::component::{ActiveTheme as _, Theme};
-use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px};
+use gpui_kit::{
+    Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
+};
 
 /// 主视图 (静态骨架).
 pub struct AppView;
@@ -38,8 +40,15 @@ impl Render for AppView {
                     .items_center()
                     .justify_center()
                     .gap(px(48.))
-                    // S2: 状态文字区 (当前为占位).
-                    .child(div().text_3xl().child("状态文字（S2 占位）"))
+                    // S2: 状态文字, 「就绪」大字置于环形上方
+                    // (旧版: text-3xl font-medium, 前景色 80% 不透明度).
+                    .child(
+                        div()
+                            .text_3xl()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.foreground.opacity(0.8))
+                            .child("就绪"),
+                    )
                     // S3/S4: 环形进度区, 用圆形边框示意, 中心留白给倒计时.
                     .child(
                         div()
