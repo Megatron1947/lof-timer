@@ -1,0 +1,96 @@
+//! 主视图: lof-timer 的根视图, 负责组装各区块 (S1–S8).
+//!
+//! S1 阶段目标: 只搭静态布局容器 —— 「状态文字 / 环形进度 / 按钮」三区块垂直居中,
+//! 设置面板为右侧覆盖抽屉 (对齐旧版 DaisyUI drawer-end); 全部用占位文案验证布局, 暂不接任何状态与事件.
+
+use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px};
+
+/// 主视图 (静态骨架).
+pub struct AppView;
+
+impl AppView {
+    /// S1 静态骨架不依赖窗口; S6 引入 stateful 组件 (Slider/Select) 时再改为 `new_in(window, cx)`.
+    pub fn new(_: &mut Context<Self>) -> Self {
+        Self
+    }
+}
+
+impl Render for AppView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_row()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            // 主区: 计时内容占满全宽 (状态文字 / 环形进度 / 按钮, 垂直居中),
+            // 对齐旧版 drawer-content 布局; 设置面板以覆盖抽屉形式叠在右侧.
+            .child(
+                div()
+                    .flex_1()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(48.))
+                    // S2: 状态文字区 (当前为占位).
+                    .child(div().text_3xl().child("状态文字（S2 占位）"))
+                    // S3/S4: 环形进度区, 用圆形边框示意, 中心留白给倒计时.
+                    .child(
+                        div()
+                            .size(px(280.))
+                            .rounded(px(9999.))
+                            .border(px(6.))
+                            .border_color(theme.border)
+                            .items_center()
+                            .justify_center()
+                            .child("环形进度区（S3 占位）"),
+                    )
+                    // S5: 按钮行, 三个圆形占位.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(16.))
+                            .items_center()
+                            .child(circle_placeholder(theme, "重置"))
+                            .child(circle_placeholder(theme, "开始/暂停"))
+                            .child(circle_placeholder(theme, "设置")),
+                    ),
+            )
+            // 右侧: 设置面板占位 (S6–S8 逐步填充), 旧版宽度 w-80 = 320px,
+            // drawer-end 抽屉覆盖主区, 不挤压计时内容.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(320.))
+                    .border_l(px(1.))
+                    .border_color(theme.border)
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .child("设置面板（S6-S8 占位）"),
+            )
+    }
+}
+
+/// S5 前的圆形按钮占位.
+fn circle_placeholder(theme: &Theme, label: &'static str) -> impl IntoElement {
+    div()
+        .size(px(72.))
+        .rounded(px(9999.))
+        .border(px(1.))
+        .border_color(theme.border)
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .child(label)
+}
