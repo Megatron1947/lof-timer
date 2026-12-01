@@ -59,6 +59,8 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ### P0 · 核心计时闭环（MVP，可独立运行）
 
+- [ ] **P0/M** 界面骨架（静态先行）：先用真实组件搭出整体布局并静态展示 —— 双层环形进度区 + 中心倒计时/循环计数、状态文字、开始/暂停/重置按钮、设置面板；
+      确认静态画面符合预期后，再逐项接入状态与事件实现动态（F3/F4/F6 的外壳先行）
 - [ ] **P0/E** 计时状态机 + start/pause/resume/reset —— `TimerStatus` 枚举、阶段切换、
       `previousStatus` 快照恢复逻辑（F1）。tick 用 GPUI 异步任务实现（读 coding guides
       "Async work and side effects" 选 `cx.spawn`/定时唤醒的正确姿势，**不要照搬 setInterval 语义**）
@@ -168,12 +170,25 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 **gpui-kit skill（本机已安装，路径）**：`C:\Users\Administrator\.agents\skills\gpui-kit\SKILL.md`
 - **Coding Guides（规范性要求，非参考建议）**：该目录下 `references/coding-guides.md`。
   新模块/新功能先读 "Architecture at a glance" + "Rules for coding agents"，再读对应章节。
-- **Design Guides**：skill `gpui-kit-design-guides`；未安装时取 `https://gpui-kit.com/docs/design-guides.md`
-- 组件 API 不确定时取文档：`https://gpui-kit.com/component/{name}.md`（如 `slider.md`、`select.md`）；
-  任务页索引：`https://gpui-kit.com/llms.txt`
+- **Design Guides**：skill `gpui-kit-design-guides`；未安装时取官方文档站「设计指南」章节（见下）
+- **官方文档站**（英文对 AI Agent 更友好，优先查英文版）：<https://gpui-kit.com/docs/> —— 简介 / 开始使用 / 编码指南等教程；
+  中文对照：`<https://gpui-kit.com/zh-CN/docs/>`
+- **组件文档**：索引 <https://gpui-kit.com/component/>（75+ 组件，含基础/表单/布局与高级三类），单组件页面在其下对应子页；
+  中文对照：`<https://gpui-kit.com/zh-CN/component/>` · 任务页索引：`https://gpui-kit.com/llms.txt`
 - **官方 Rust 文档库（API 查询）**：`https://docs.rs/gpui-kit` —— API 签名以它 + 本地 crate 源码交叉核对为准，
    skill 示例与 docs.rs 冲突时以 docs.rs（对应版本）为准；最新版本见 https://crates.io/crates/gpui-kit
    （当前最新 **0.12.0**）
+
+**开发环境**：WSL2 + Ubuntu **26.04**，GUI 经 WSLg 在 Windows 宿主直接显示（`cargo run` 即可看到窗口）；发布目标平台仍是 Windows。
+- 系统依赖（全新环境需装一次）：
+
+  ```bash
+  sudo apt update && sudo apt install -y gcc g++ clang libfontconfig-dev libwayland-dev \
+    libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev \
+    libssl-dev libzstd-dev libasound2-dev vulkan-validationlayers libvulkan1
+  ```
+
+- 启动时的 `libEGL warning` / `MESA-LOADER ... failed to retrieve device information` 是 EGL 探测日志，**无害可忽略**（实际渲染走 Vulkan/WSLg GPU 加速）。
 
 **硬性规则（摘自 skill Non-negotiables）**：
 1. **永不臆造 API** —— 先查 docs.rs 官方文档 + 本地 crate 源码确认真实签名，再写代码。
@@ -221,7 +236,10 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ```text
 分支:      gpui-kit（基于 main@v1.0.x）
+开发环境:  WSL2 + Ubuntu 26.04（WSLg，GUI 在 Windows 宿主显示）· 系统依赖见 §6
 UI 依赖:   gpui-kit = "0.12.0"（含 GPUI、component、base、assets）
+文档站:    https://gpui-kit.com/docs/（英文，优先）· zh-CN 对照
+组件索引:  https://gpui-kit.com/component/ · zh-CN 对照
 API 查询:  skill + docs.rs 官方文档库 https://docs.rs/gpui-kit（签名以此为准）/ crates.io 查版本
 入口形态:  gpui_kit::application().with_assets(...).run(|cx| { gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions…, cx, |w, cx| cx.new(|_| AppView)) })
