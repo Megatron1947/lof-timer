@@ -173,7 +173,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
   任务页索引：`https://gpui-kit.com/llms.txt`
 - **官方 Rust 文档库（API 查询）**：`https://docs.rs/gpui-kit` —— API 签名以它 + 本地 crate 源码交叉核对为准，
    skill 示例与 docs.rs 冲突时以 docs.rs（对应版本）为准；最新版本见 https://crates.io/crates/gpui-kit
-   （当前最新 **0.10.0**）
+   （当前最新 **0.12.0**）
 
 **硬性规则（摘自 skill Non-negotiables）**：
 1. **永不臆造 API** —— 先查 docs.rs 官方文档 + 本地 crate 源码确认真实签名，再写代码。
@@ -221,7 +221,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ```text
 分支:      gpui-kit（基于 main@v1.0.x）
-UI 依赖:   gpui-kit = "0.10.0"（含 GPUI、component、base、assets）
+UI 依赖:   gpui-kit = "0.12.0"（含 GPUI、component、base、assets）
 API 查询:  skill + docs.rs 官方文档库 https://docs.rs/gpui-kit（签名以此为准）/ crates.io 查版本
 入口形态:  gpui_kit::application().with_assets(...).run(|cx| { gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions…, cx, |w, cx| cx.new(|_| AppView)) })
