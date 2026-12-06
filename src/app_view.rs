@@ -2,30 +2,38 @@
 //!
 //! S1–S6 阶段目标: 「状态文字 / 环形进度 / 按钮」三区块垂直居中 + 设置面板右侧覆盖抽屉
 //! (对齐旧版 DaisyUI drawer-end). S6 起滑块为真实 stateful 组件, 拖动即时更新当前值展示;
+//! S7 起主题下拉接入 Select, 静态选中 light/dark, 确认时经 Theme::change 切换主题;
 //! 落盘持久化属于「配置持久化」任务, 此处不处理.
 
 use crate::radial_progress::RadialProgress;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::slider::{Slider, SliderState};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode};
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, div, px,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 
-/// 主视图 (S1–S6: 静态骨架 + 设置面板滑块).
+/// 主视图 (S1–S6: 静态骨架 + 设置面板滑块, S7: 主题下拉).
 pub struct AppView {
     /// S6: 三个滑块的 stateful 状态 —— 由视图持有 Entity, 拖动时组件内部自行 notify 刷新.
     focus_minutes: Entity<SliderState>,
     break_minutes: Entity<SliderState>,
     total_cycles: Entity<SliderState>,
+    /// S7: 主题下拉的 SelectState —— 静态主题列表 (Vec<&'static str>), 默认选中 light.
+    theme_select: Entity<SelectState<Vec<&'static str>>>,
+    /// S7: 主题下拉订阅句柄 —— 保存于视图, 收到 SelectEvent::Confirm 时经 Theme::change 切换主题.
+    _theme_subscription: Subscription,
 }
 
 impl AppView {
     /// S6: 创建三个 SliderState (取值范围/步进/默认值沿用旧版 F7):
     /// 专注 5–60 step5 默认 25; 休息 5–25 step5 默认 5; 循环 1–10 默认 4.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// S7: 创建主题 SelectState (静态主题列表 Vec<&'static str>, 默认选中 light),
+    /// 并订阅 SelectEvent::Confirm, 收到确认时经 Theme::change 切换主题.
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_minutes = cx.new(|_| {
             SliderState::new()
                 .min(5.)
@@ -42,10 +50,38 @@ impl AppView {
         });
         let total_cycles = cx.new(|_cx| SliderState::new().min(1.).max(10.).default_value(4.));
 
+        // S7: 主题下拉 —— 静态主题列表 (Vec<&'static str>), 默认选中 light (index 0).
+        // 实体创建走 cx.new (闭包内 cx 为 &mut Context<SelectState>), window 由本函数参数捕获传入
+        // (对齐 gpui-kit open_window 内部 base::Root::new 的创建模式).
+        let theme_select = cx
+            .new(|cx| SelectState::new(vec!["light", "dark"], Some(IndexPath::new(0)), window, cx));
+        // S7: 订阅 SelectEvent::Confirm —— 确认时经 Theme::change 切换主题并刷新窗口.
+        // window 已被上面的闭包 move, 故改用不带 window 的 cx.subscribe;
+        // 回调签名: (&mut Self, Entity<Emitter>, &Evt, &mut Context<Self>), 主题切换不需要 window.
+        let _theme_subscription = cx.subscribe(
+            &theme_select,
+            |_: &mut Self,
+             _: Entity<SelectState<Vec<&'static str>>>,
+             _: &SelectEvent<Vec<&'static str>>,
+             cx| {
+                // Theme::change 切换主题并刷新窗口 (静态选中即可交付 S7).
+                // ThemeMode 由当前主题模式推断 (light/dark).
+                let mode = if cx.theme().is_dark() {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+                Theme::change(mode, None, cx);
+                cx.notify();
+            },
+        );
+
         Self {
             focus_minutes,
             break_minutes,
             total_cycles,
+            theme_select,
+            _theme_subscription,
         }
     }
 }
@@ -58,7 +94,18 @@ impl Render for AppView {
         let break_value = self.break_minutes.read(cx).value().end() as u32;
         let cycles_value = self.total_cycles.read(cx).value().end() as u32;
 
+        // S7: 先取出主题当前选中值 (不可变读), 再用于设置面板主题行展示.
+        let theme_value = self
+            .theme_select
+            .read(cx)
+            .selected_value()
+            .cloned()
+            .unwrap_or_default();
+
         let theme = cx.theme();
+
+        // S7: 传入视图持有的主题 SelectState 句柄引用 (settings_panel/theme_select_row 读取).
+        let theme_select = &self.theme_select;
 
         div()
             .relative()
@@ -117,10 +164,12 @@ impl Render for AppView {
                             .child(icon_button("settings", IconName::Settings, "设置")),
                     ),
             )
-            // 右侧: 设置面板 (S6 滑块已接入, S7/S8 待填充). 旧版宽度 w-80 = 320px,
+            // 右侧: 设置面板 (S6 滑块已接入, S7 主题下拉已接入, S8 待填充). 旧版宽度 w-80 = 320px,
             // drawer-end 抽屉覆盖主区, 不挤压计时内容; 窗口缩小后下调至 240px.
             .child(settings_panel(
                 theme,
+                theme_value,
+                theme_select,
                 [
                     SliderSpec {
                         label: "专注时间",
@@ -178,13 +227,22 @@ struct SliderSpec<'a> {
 }
 
 /// S6: 设置面板 —— 「设置」标题 + 3× Slider (label + 当前值展示),
+/// S7: 主题行 label「主题」+ Select (静态选中 light/dark).
 /// 布局对齐旧版 Settings.vue 抽屉 (bg-base-200, 宽度见调用方).
-/// S7/S8 (主题下拉/开关/恢复默认) 后续填充.
-fn settings_panel(theme: &Theme, rows: [SliderSpec<'_>; 3]) -> impl IntoElement {
+/// S8 (开关/恢复默认) 后续填充.
+fn settings_panel(
+    theme: &Theme,
+    theme_value: &'static str,
+    theme_select: &Entity<SelectState<Vec<&'static str>>>,
+    rows: [SliderSpec<'_>; 3],
+) -> impl IntoElement {
     // 先取出各行 (不借用 cx), 再流式组装.
     let focus_row = slider_row(rows[0].label, rows[0].value, rows[0].state);
     let break_row = slider_row(rows[1].label, rows[1].value, rows[1].state);
     let cycles_row = slider_row(rows[2].label, rows[2].value, rows[2].state);
+    // S7: 主题行 —— label「主题」+ Select, 静态选中 theme_value.
+    // theme_select 由调用方传入 (视图持有 Entity).
+    let theme_row = theme_select_row(theme_value, theme_select);
 
     div()
         .absolute()
@@ -228,6 +286,8 @@ fn settings_panel(theme: &Theme, rows: [SliderSpec<'_>; 3]) -> impl IntoElement 
         .child(break_row)
         // 循环次数: 1–10, 默认 4.
         .child(cycles_row)
+        // S7: 主题下拉行 (label「主题」+ Select).
+        .child(theme_row)
 }
 
 /// S6: 单个滑块行 —— label + 当前值 (右对齐加粗), 下方 Slider
@@ -253,6 +313,41 @@ fn slider_row(label: &'static str, value: u32, state: &Entity<SliderState>) -> i
         )
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
         .child(Slider::new(state).accessibility_label(label.to_string()))
+}
+
+/// S7: 主题行 —— label「主题」+ Select (静态选中 theme_value).
+/// 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
+/// theme_select 由调用方传入 (视图持有 Entity, 此处只读取引用).
+fn theme_select_row(
+    theme_value: &'static str,
+    theme_select: &Entity<SelectState<Vec<&'static str>>>,
+) -> impl IntoElement {
+    div()
+        .mb(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .items_center()
+                .mb(px(4.))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("主题"),
+                )
+                .child(
+                    // 当前选中值展示: 确认时 SelectState notify, 视图重渲染即时刷新.
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(theme_value.to_string()),
+                ),
+        )
+        // S7: 主题 Select —— 静态选中 theme_value, 确认时经 Theme::change 切换主题.
+        // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
+        .child(Select::new(theme_select).accessibility_label("主题"))
 }
 
 /// S5: ghost 圆形图标按钮 + tooltip. `id`/`icon`/`tip` 均为静态, 闭包不捕获参数.

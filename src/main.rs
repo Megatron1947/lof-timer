@@ -31,8 +31,11 @@ fn main() {
             ..Default::default()
         };
 
-        open_window(options, cx, |_window, cx| cx.new(app_view::AppView::new))
-            .expect("打开主窗口失败");
+        // open_window 闭包签名: (window, cx) —— 传入 window 供 AppView::new 构造 SelectState.
+        open_window(options, cx, |window, cx| {
+            cx.new(|_cx| app_view::AppView::new(window, _cx))
+        })
+        .expect("打开主窗口失败");
     });
 }
 
