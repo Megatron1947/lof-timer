@@ -67,8 +67,8 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
   - [x] **S4/E** 中心倒计时文本：大号等宽加粗 `MM:SS` + 下方 `x/y`，绝对定位居中环心（F4）
   - [x] **S5/E** 按钮行：重置 / 开始(暂停) / 设置 —— ghost 圆形图标按钮 + tooltip「重置/开始/设置」，点击暂只 println（F3）。`Button::ghost().icon(IconName).with_size(px72).rounded(px9999)` + `on_click`
   - [x] **S6/M** 设置面板 · 滑块：3× Slider（专注 5–60 step5 默认25 / 休息 5–25 step5 默认5 / 循环 1–10 默认4），label + 当前值展示（F6）。视图持有 `Entity<SliderState>`，`Slider::new(&state)`；拖动即时刷新当前值（落盘属「配置持久化」任务）
-  - [ ] **S7/M** 设置面板 · 主题下拉：Select 列 gpui-kit 自带主题（light/dark 起），静态选中（F8）
-  - [ ] **S8/E** 设置面板 · 开关与底部：2× Switch（自启动/提示音）+ 恢复默认按钮 + 版本号 v1.0.x（F6/F7）
+  - [x] **S7/M** 设置面板 · 主题下拉：Select 列 gpui-kit 自带主题（light/dark 起），静态选中（F8）。`SelectState::new(vec!["light", "dark"], Some(IndexPath::new(0)), window, cx)` 经 `cx.new` 创建（window 由外层捕获）；`cx.subscribe` 订阅 `SelectEvent::Confirm` → `Theme::change` 切换主题。落盘留待后续任务
+  - [x] **S8/E** 设置面板 · 开关与底部：2× Switch（自启动/提示音）+ 恢复默认按钮 + 版本号 v1.0.x（F6/F7）。`Switch::new(id).checked(bool).on_change(Fn)`（受控组件，无 SwitchState），回调经 `cx.listener` 写回视图字段 + `cx.notify()`；面板默认收起，点「设置」按钮切换展开/收起；恢复默认按钮点击暂只 println。落盘留待「配置持久化」任务
 - [ ] **P0/E** 计时状态机 + start/pause/resume/reset —— `TimerStatus` 枚举、阶段切换、
       `previousStatus` 快照恢复逻辑（F1）。tick 用 GPUI 异步任务实现（读 coding guides
       "Async work and side effects" 选 `cx.spawn`/定时唤醒的正确姿势，**不要照搬 setInterval 语义**）

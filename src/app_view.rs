@@ -3,6 +3,7 @@
 //! S1–S6 阶段目标: 「状态文字 / 环形进度 / 按钮」三区块垂直居中 + 设置面板右侧覆盖抽屉
 //! (对齐旧版 DaisyUI drawer-end). S6 起滑块为真实 stateful 组件, 拖动即时更新当前值展示;
 //! S7 起主题下拉接入 Select, 静态选中 light/dark, 确认时经 Theme::change 切换主题;
+//! S8 起设置面板补全 2× Switch (自启动/提示音) + 恢复默认按钮 + 版本号;
 //! 落盘持久化属于「配置持久化」任务, 此处不处理.
 
 use crate::radial_progress::RadialProgress;
@@ -10,13 +11,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::slider::{Slider, SliderState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode};
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement as _,
     Render, Styled as _, Subscription, Window, div, px,
 };
 
-/// 主视图 (S1–S6: 静态骨架 + 设置面板滑块, S7: 主题下拉).
+/// 主视图 (S1–S6: 静态骨架 + 设置面板滑块, S7: 主题下拉, S8: 开关与底部).
 pub struct AppView {
     /// S6: 三个滑块的 stateful 状态 —— 由视图持有 Entity, 拖动时组件内部自行 notify 刷新.
     focus_minutes: Entity<SliderState>,
@@ -26,6 +28,12 @@ pub struct AppView {
     theme_select: Entity<SelectState<Vec<&'static str>>>,
     /// S7: 主题下拉订阅句柄 —— 保存于视图, 收到 SelectEvent::Confirm 时经 Theme::change 切换主题.
     _theme_subscription: Subscription,
+    /// S8: 自启动开关 (受控 Switch 的 checked 来源) —— 静态阶段默认关闭, 落盘属后续配置任务.
+    autostart: bool,
+    /// S8: 提示音开关 (受控 Switch 的 checked 来源) —— 静态阶段默认开启 (沿用旧版 sound=true).
+    sound: bool,
+    /// S8: 设置面板开关 —— 默认收起, 点击「设置」按钮切换 (对齐旧版 drawer 交互).
+    settings_open: bool,
 }
 
 impl AppView {
@@ -82,6 +90,11 @@ impl AppView {
             total_cycles,
             theme_select,
             _theme_subscription,
+            // S8: 开关默认值 —— 自启动关闭, 提示音开启 (沿用旧版 F7 默认).
+            autostart: false,
+            sound: true,
+            // S8: 设置面板默认收起, 点击「设置」按钮再打开.
+            settings_open: false,
         }
     }
 }
@@ -102,74 +115,118 @@ impl Render for AppView {
             .cloned()
             .unwrap_or_default();
 
+        // S8: 开关当前值 (受控 Switch 的 checked 来源, 拷贝后立即结束对 self 的借用).
+        let autostart = self.autostart;
+        let sound = self.sound;
+        // S8: 开关回调 —— cx.listener 捕获视图实体, 写回字段并 notify
+        // (coding guides "State ownership": 受控 toggle, 回调只报告意图, 视图写回并刷新).
+        let on_autostart_change = cx.listener(
+            |this: &mut Self, checked: &bool, _: &mut Window, cx: &mut Context<Self>| {
+                this.autostart = *checked;
+                cx.notify();
+            },
+        );
+        let on_sound_change = cx.listener(
+            |this: &mut Self, checked: &bool, _: &mut Window, cx: &mut Context<Self>| {
+                this.sound = *checked;
+                cx.notify();
+            },
+        );
+
         let theme = cx.theme();
+
+        // S8: 设置面板展开态 (拷贝后立即结束对 self 的借用).
+        let settings_open = self.settings_open;
+        // S8: 「设置」按钮回调 —— 受控 toggle, cx.listener 写回视图字段并 notify.
+        let on_settings_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.settings_open = !this.settings_open;
+                cx.notify();
+            },
+        );
 
         // S7: 传入视图持有的主题 SelectState 句柄引用 (settings_panel/theme_select_row 读取).
         let theme_select = &self.theme_select;
 
-        div()
+        // 主区: 计时内容占满全宽 (状态文字 / 环形进度 / 按钮, 垂直居中),
+        // 对齐旧版 drawer-content 布局; 设置面板以覆盖抽屉形式叠在右侧.
+        let main_area = div()
+            .flex_1()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(28.))
+            // S2: 状态文字, 「就绪」大字置于环形上方
+            // (旧版: text-3xl font-medium, 前景色 80% 不透明度).
+            .child(
+                div()
+                    .text_3xl()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground.opacity(0.8))
+                    .child("就绪"),
+            )
+            // S3/S4: 双层环形进度 + 中心倒计时.
+            // 外圈细环 = 循环总进度 (accent); 内圈粗环 = 当前阶段进度 (primary);
+            // 两圈直径不同形成清晰间隙; 静态值: 内环 75% / 外环 25%;
+            // 尺寸按缩小后的窗口等比下调 (外环 280px, 倒计时 72px), 保证放得下.
+            .child(
+                RadialProgress::new(25.)
+                    .size(px(280.))
+                    .thickness(px(4.))
+                    .color(theme.accent)
+                    .child(
+                        RadialProgress::new(75.)
+                            .size(px(256.))
+                            .thickness(px(16.))
+                            .color(theme.primary)
+                            .child(center_countdown(theme)),
+                    ),
+            )
+            // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始/设置」.
+            // 旧版 w-18/h-18(=72px); 窗口缩小后下调至 56px; 重置/开始暂停点击暂只 println.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(16.))
+                    .items_center()
+                    .child(icon_button("reset", IconName::RefreshCw, "重置"))
+                    .child(icon_button("start-pause", IconName::Play, "开始/暂停"))
+                    // S8: 「设置」按钮 —— 点击切换设置面板展开/收起.
+                    .child(
+                        Button::new("settings")
+                            .ghost()
+                            .icon(IconName::Settings)
+                            .tooltip("设置")
+                            .with_size(px(56.))
+                            .rounded(px(9999.))
+                            .on_click(on_settings_click),
+                    ),
+            );
+
+        // 根容器: 主区 + (可选) 右侧设置抽屉.
+        let mut root = div()
             .relative()
             .size_full()
             .flex()
             .flex_row()
             .bg(theme.background)
             .text_color(theme.foreground)
-            // 主区: 计时内容占满全宽 (状态文字 / 环形进度 / 按钮, 垂直居中),
-            // 对齐旧版 drawer-content 布局; 设置面板以覆盖抽屉形式叠在右侧.
-            .child(
-                div()
-                    .flex_1()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(28.))
-                    // S2: 状态文字, 「就绪」大字置于环形上方
-                    // (旧版: text-3xl font-medium, 前景色 80% 不透明度).
-                    .child(
-                        div()
-                            .text_3xl()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.foreground.opacity(0.8))
-                            .child("就绪"),
-                    )
-                    // S3/S4: 双层环形进度 + 中心倒计时.
-                    // 外圈细环 = 循环总进度 (accent); 内圈粗环 = 当前阶段进度 (primary);
-                    // 两圈直径不同形成清晰间隙; 静态值: 内环 75% / 外环 25%;
-                    // 尺寸按缩小后的窗口等比下调 (外环 280px, 倒计时 72px), 保证放得下.
-                    .child(
-                        RadialProgress::new(25.)
-                            .size(px(280.))
-                            .thickness(px(4.))
-                            .color(theme.accent)
-                            .child(
-                                RadialProgress::new(75.)
-                                    .size(px(256.))
-                                    .thickness(px(16.))
-                                    .color(theme.primary)
-                                    .child(center_countdown(theme)),
-                            ),
-                    )
-                    // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始/设置」.
-                    // 旧版 w-18/h-18(=72px); 窗口缩小后下调至 56px; 点击暂只 println (S5 静态阶段).
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(16.))
-                            .items_center()
-                            .child(icon_button("reset", IconName::RefreshCw, "重置"))
-                            .child(icon_button("start-pause", IconName::Play, "开始/暂停"))
-                            .child(icon_button("settings", IconName::Settings, "设置")),
-                    ),
-            )
-            // 右侧: 设置面板 (S6 滑块已接入, S7 主题下拉已接入, S8 待填充). 旧版宽度 w-80 = 320px,
-            // drawer-end 抽屉覆盖主区, 不挤压计时内容; 窗口缩小后下调至 240px.
-            .child(settings_panel(
+            .child(main_area);
+
+        // S8: 设置面板仅在 settings_open 时渲染 (默认收起, 点击「设置」打开);
+        // 右侧覆盖抽屉 (S6 滑块 / S7 主题下拉 / S8 开关与底部). 旧版宽度 w-80 = 320px,
+        // 窗口缩小后下调至 240px.
+        if settings_open {
+            root = root.child(settings_panel(
                 theme,
                 theme_value,
                 theme_select,
+                switch_row("autostart", "自动启动", autostart, on_autostart_change),
+                switch_row("sound", "提示音", sound, on_sound_change),
+                restore_default_button(),
                 [
                     SliderSpec {
                         label: "专注时间",
@@ -187,7 +244,9 @@ impl Render for AppView {
                         state: &self.total_cycles,
                     },
                 ],
-            ))
+            ));
+        }
+        root
     }
 }
 
@@ -228,12 +287,15 @@ struct SliderSpec<'a> {
 
 /// S6: 设置面板 —— 「设置」标题 + 3× Slider (label + 当前值展示),
 /// S7: 主题行 label「主题」+ Select (静态选中 light/dark).
+/// S8: 自启动/提示音 Switch 行 + 恢复默认按钮 (受控 toggle, 回调经 cx.listener 写回视图).
 /// 布局对齐旧版 Settings.vue 抽屉 (bg-base-200, 宽度见调用方).
-/// S8 (开关/恢复默认) 后续填充.
 fn settings_panel(
     theme: &Theme,
     theme_value: &'static str,
     theme_select: &Entity<SelectState<Vec<&'static str>>>,
+    autostart_row: impl IntoElement,
+    sound_row: impl IntoElement,
+    restore_button: impl IntoElement,
     rows: [SliderSpec<'_>; 3],
 ) -> impl IntoElement {
     // 先取出各行 (不借用 cx), 再流式组装.
@@ -277,7 +339,7 @@ fn settings_panel(
                     div()
                         .text_xs()
                         .text_color(theme.foreground.opacity(0.5))
-                        .child("v1.0.x"),
+                        .child("v1.0.1"),
                 ),
         )
         // 专注时间: 5–60, step 5, 默认 25.
@@ -288,6 +350,10 @@ fn settings_panel(
         .child(cycles_row)
         // S7: 主题下拉行 (label「主题」+ Select).
         .child(theme_row)
+        // S8: 自启动 / 提示音 开关行 + 恢复默认按钮.
+        .child(autostart_row)
+        .child(sound_row)
+        .child(restore_button)
 }
 
 /// S6: 单个滑块行 —— label + 当前值 (右对齐加粗), 下方 Slider
@@ -348,6 +414,46 @@ fn theme_select_row(
         // S7: 主题 Select —— 静态选中 theme_value, 确认时经 Theme::change 切换主题.
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
         .child(Select::new(theme_select).accessibility_label("主题"))
+}
+
+/// S8: 开关行 —— label 在上, 受控 Switch 在下 (对齐旧版 Settings.vue 的 toggle 布局).
+/// Switch 为受控组件: checked 由视图传入, on_change 回传请求值, 视图写回字段并 notify
+/// (coding guides "State ownership": 受控 toggle, 回调只报告意图).
+fn switch_row(
+    id: &'static str,
+    label: &'static str,
+    checked: bool,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .mb(px(16.))
+        .child(
+            div()
+                .mb(px(4.))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label)),
+        )
+        // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
+        .child(
+            Switch::new(id)
+                .checked(checked)
+                .on_change(on_change)
+                .accessibility_label(label),
+        )
+}
+
+/// S8: 恢复默认按钮 —— ghost 全宽文本按钮 (对齐旧版 btn-ghost w-full).
+/// S8 静态阶段: 点击仅打日志, 落盘/重置逻辑属后续配置任务.
+fn restore_default_button() -> impl IntoElement {
+    Button::new("restore-default")
+        .ghost()
+        .label("恢复默认设置")
+        .w_full()
+        .with_size(px(36.))
+        .mt(px(24.))
+        // 领域派生的稳定 ElementId.
+        .on_click(|_event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
+            println!("[lof-timer] restore default clicked (S8 placeholder)");
+        })
 }
 
 /// S5: ghost 圆形图标按钮 + tooltip. `id`/`icon`/`tip` 均为静态, 闭包不捕获参数.
