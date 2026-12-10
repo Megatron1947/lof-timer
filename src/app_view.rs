@@ -604,15 +604,15 @@ impl Render for AppView {
                 .justify_center()
                 .bg(theme.background)
                 .text_color(theme.foreground)
-                // 紧凑模式: 40/16px —— 内容块 ~70px, 小于窗口内容区高度,
+                // 紧凑模式: 52/18px —— 内容块 ~90px, 仍小于窗口内容区高度 (~100px),
                 // 保证 flex 居中生效不被溢出裁剪 (§5 差异说明: 旧版 text-8xl 在
                 // 135px 窗口内同样溢出, 新版修正为真正居中).
                 .child(center_countdown(
                     theme,
                     &time_text,
                     &cycle_text,
-                    px(40.),
-                    px(16.),
+                    px(52.),
+                    px(18.),
                 ))
         } else {
             div()
