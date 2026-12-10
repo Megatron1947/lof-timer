@@ -792,11 +792,12 @@ impl Render for AppView {
                                     .rounded(px(9999.))
                                     .on_click(on_minimize_click),
                             )
-                            // F10: 关闭.
+                            // F10: 关闭 —— 用 Close (lucide X 形, 在默认图标集内);
+                            // IconName::X 枚举存在但 SVG 未嵌入默认集, 会渲染空白.
                             .child(
                                 Button::new("close-window")
                                     .ghost()
-                                    .icon(IconName::X)
+                                    .icon(IconName::Close)
                                     .tooltip("关闭")
                                     .with_size(px(36.))
                                     .rounded(px(9999.))

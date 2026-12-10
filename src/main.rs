@@ -6,8 +6,32 @@ pub mod timer;
 
 use gpui_kit::*;
 
+// 图标资产修复: IconName 枚举含完整 lucide 目录 (编译期可选全部变体),
+// 但运行时嵌入的 assets::Assets 仅含 default-icons.txt 的 106 个默认图标 ——
+// FastForward/Contrast 不在其中, 按钮会渲染为空白 (X 同理, 已改用默认的 Close).
+// 官方方案 (gpui-kit-assets examples/extra_assets.rs): icon_assets! 宏嵌入额外图标,
+// 自定义 AssetSource 先查额外集再回退默认集.
+gpui_kit::assets::icon_assets!(ExtraIcons, [FastForward, Contrast]);
+
+struct AppAssets;
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        assets::Assets.load(path)
+    }
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        let mut paths = assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
 fn main() {
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(AppAssets).run(|cx| {
         init(cx);
 
         // 窗口尺寸: 旧版 Tauri 写死 380x680, 但在小屏 / 高 DPI (Windows 缩放) 下会超出可视区.
