@@ -1,4 +1,7 @@
-//! lof-timer 应用入口: 初始化 gpui-kit, 打开主窗口并挂载 AppView.
+//! lof-timer 应用入口：初始化 gpui-kit, 打开主窗口并挂载 AppView.
+// Windows GUI 子系统标记 (不显示控制台窗口).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod app_view;
 mod config;
 pub mod radial_progress;

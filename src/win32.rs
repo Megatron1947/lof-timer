@@ -23,7 +23,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// 从 gpui Window 提取 Win32 HWND; 非 Windows/取不到时返回 None (调用方静默降级).
 pub fn hwnd_of(window: &gpui_kit::Window) -> Option<HWND> {
-    let handle = window.window_handle().ok()?;
+    // HasWindowHandle trait method 返回 Result<WindowHandle, HandleError>
+    let handle = <gpui_kit::Window as raw_window_handle::HasWindowHandle>::window_handle(window)
+        .ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
         _ => None,
@@ -36,25 +38,27 @@ pub fn hwnd_of(window: &gpui_kit::Window) -> Option<HWND> {
 pub fn set_compact_chrome(hwnd: HWND, topmost: bool) {
     unsafe {
         // 1. 扩展样式: 加/去 TOOLWINDOW, 精简态同时去掉 APPWINDOW (对齐 PopUp kind).
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
-        let mut ex = ex as WINDOW_EX_STYLE;
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let mut ex = WINDOW_EX_STYLE(ex as u32);
         if topmost {
-            ex |= WS_EX_TOOLWINDOW;
-            ex &= !WS_EX_APPWINDOW;
+            ex.0 |= WS_EX_TOOLWINDOW.0;
+            ex.0 &= !WS_EX_APPWINDOW.0;
         } else {
-            ex &= !WS_EX_TOOLWINDOW;
+            ex.0 &= !WS_EX_TOOLWINDOW.0;
         }
         // SetWindowPos 不更新样式, 需显式写回 (GWL_EXSTYLE).
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex.0 as isize);
 
         // 2. Z-order: TOPMOST / NOTOPMOST; NOACTIVATE 避免抢焦点.
+        // windows 0.61+ SetWindowPos 第二参数是 Option<HWND>.
+        let insert_after = if topmost {
+            Some(HWND_TOPMOST)
+        } else {
+            Some(HWND_NOTOPMOST)
+        };
         let _ = SetWindowPos(
             hwnd,
-            if topmost {
-                HWND_TOPMOST
-            } else {
-                HWND_NOTOPMOST
-            },
+            insert_after,
             0,
             0,
             0,
