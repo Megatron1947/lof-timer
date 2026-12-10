@@ -576,7 +576,14 @@ impl Render for AppView {
                             .size(px(256.))
                             .thickness(px(16.))
                             .color(theme.primary)
-                            .child(center_countdown(theme, &time_text, &cycle_text)),
+                            // 完整模式: 环心尺寸 72/26px.
+                            .child(center_countdown(
+                                theme,
+                                &time_text,
+                                &cycle_text,
+                                px(72.),
+                                px(26.),
+                            )),
                     ),
             )
             // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始(暂停)/设置」.
@@ -597,7 +604,16 @@ impl Render for AppView {
                 .justify_center()
                 .bg(theme.background)
                 .text_color(theme.foreground)
-                .child(center_countdown(theme, &time_text, &cycle_text))
+                // 紧凑模式: 40/16px —— 内容块 ~70px, 小于窗口内容区高度,
+                // 保证 flex 居中生效不被溢出裁剪 (§5 差异说明: 旧版 text-8xl 在
+                // 135px 窗口内同样溢出, 新版修正为真正居中).
+                .child(center_countdown(
+                    theme,
+                    &time_text,
+                    &cycle_text,
+                    px(40.),
+                    px(16.),
+                ))
         } else {
             div()
                 .relative()
@@ -812,26 +828,34 @@ impl Render for AppView {
 
 /// S4: 环心倒计时 —— 大号等宽加粗 MM:SS (primary) + 下方 x/y 循环计数 (accent).
 /// 对齐旧版 `Countdown.vue` (text-8xl font-bold mono / text-4xl accent); 文本随 TimerState 动态.
-fn center_countdown(theme: &Theme, time_text: &str, cycle_text: &str) -> impl IntoElement {
+/// F9: 字号参数化 —— 紧凑模式窗口内容区仅 ~100px 高, 沿用完整模式尺寸 (72+26≈121px)
+/// 会溢出容器; flex 居中在溢出时向上裁剪, 视觉上偏上 —— 紧凑模式改用更小字号保证真正居中.
+fn center_countdown(
+    theme: &Theme,
+    time_text: &str,
+    cycle_text: &str,
+    time_size: Pixels,
+    cycle_size: Pixels,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(4.))
-        // MM:SS, 72px 等宽加粗 (原 text-8xl=96px, 窗口缩小后等比下调).
+        // MM:SS 等宽加粗 (完整模式 72px; 原 text-8xl=96px, 窗口缩小后等比下调).
         .child(
             div()
-                .text_size(px(72.))
+                .text_size(time_size)
                 .font_weight(FontWeight::BOLD)
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.primary)
                 .child(time_text.to_string()),
         )
-        // x/y 循环计数, 26px.
+        // x/y 循环计数 (完整模式 26px).
         .child(
             div()
-                .text_size(px(26.))
+                .text_size(cycle_size)
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.accent)
                 .child(cycle_text.to_string()),
