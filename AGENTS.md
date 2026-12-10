@@ -69,14 +69,13 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
   - [x] **S6/M** 设置面板 · 滑块：3× Slider（专注 5–60 step5 默认25 / 休息 5–25 step5 默认5 / 循环 1–10 默认4），label + 当前值展示（F6）。视图持有 `Entity<SliderState>`，`Slider::new(&state)`；拖动即时刷新当前值（落盘属「配置持久化」任务）
   - [x] **S7/M** 设置面板 · 主题下拉：Select 列 gpui-kit 自带主题（light/dark 起），静态选中（F8）。`SelectState::new(vec!["light", "dark"], Some(IndexPath::new(0)), window, cx)` 经 `cx.new` 创建（window 由外层捕获）；`cx.subscribe` 订阅 `SelectEvent::Confirm` → `Theme::change` 切换主题。落盘留待后续任务
   - [x] **S8/E** 设置面板 · 开关与底部：2× Switch（自启动/提示音）+ 恢复默认按钮 + 版本号 v1.0.x（F6/F7）。`Switch::new(id).checked(bool).on_change(Fn)`（受控组件，无 SwitchState），回调经 `cx.listener` 写回视图字段 + `cx.notify()`；面板默认收起，点「设置」按钮切换展开/收起；恢复默认按钮点击暂只 println。落盘留待「配置持久化」任务
-- [ ] **P0/E** 计时状态机 + start/pause/resume/reset —— `TimerStatus` 枚举、阶段切换、
+- [x] **P0/E** 计时状态机 + start/pause/resume/reset —— `src/timer.rs` 纯逻辑模块 (11 单测); tick 用 `cx.spawn` + `background_executor().timer(1s)` 循环, Task 句柄存视图 drop 即取消 —— `TimerStatus` 枚举、阶段切换、
       `previousStatus` 快照恢复逻辑（F1）。tick 用 GPUI 异步任务实现（读 coding guides
       "Async work and side effects" 选 `cx.spawn`/定时唤醒的正确姿势，**不要照搬 setInterval 语义**）
-- [ ] **P0/E** 状态文字 + MM:SS 倒计时文本 + x/y 循环计数显示（F3/F5）
-- [ ] **P0/M** 双层环形进度条自定义元素：内圈粗(当前阶段)+外圈细(总循环)，中心嵌套内容。
-      先评估 `gpui_kit::component::progress::ProgressCircle` 能否组合出双环，不行则按
-      coding guides "Custom elements" 写自定义 Element（paint 画弧线）（F4）。暂停时进度按
-      `previousStatus` 计算（§5）
+- [x] **P0/E** 状态文字 + MM:SS 倒计时文本 + x/y 循环计数显示（F3/F5）—— 随 TimerState 动态刷新, 开始/暂停按钮切换 Play/Pause 图标
+- [x] **P0/M** 双层环形进度条自定义元素：内圈粗(当前阶段)+外圈细(总循环)，中心嵌套内容。
+      已按 coding guides "Custom elements" 实现 (`radial_progress.rs`, 复用 gpui-base Arc/ArcData+canvas);
+      接入真实进度, 暂停时按 `previousStatus` 计算分母（§5）（F4）
 - [ ] **P0/E** 配置持久化：`toml + directories` crate → `%APPDATA%\cn.m19.lof-timer\config.toml`
       （选型理由见 §4；备选 JSON=零迁移成本，不选 SQLite/YAML）；沿用旧字段名与取值范围/默认值（F7），
       `#[serde(default)]` + 校验纯函数便于单测；落盘走「同目录临时文件 + rename」原子写。

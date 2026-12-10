@@ -5,8 +5,13 @@
 //! S7 起主题下拉接入 Select, 静态选中 light/dark, 确认时经 Theme::change 切换主题;
 //! S8 起设置面板补全 2× Switch (自启动/提示音) + 恢复默认按钮 + 版本号;
 //! 落盘持久化属于「配置持久化」任务, 此处不处理.
+//!
+//! 计时任务: AppView 持有 `TimerState` (领域状态归视图拥有, coding guides "State ownership"),
+//! tick 用 `cx.spawn` + `background_executor().timer(1s)` 循环实现 (async.md "Periodic Tasks"),
+//! Task 句柄存于视图 —— drop 即自动取消 (暂停/重置/结束时置 None).
 
 use crate::radial_progress::RadialProgress;
+use crate::timer::{TimerEvent, TimerState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -15,7 +20,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode};
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    Render, Styled as _, Subscription, Task, Window, div, px,
 };
 
 /// 主视图 (S1–S6: 静态骨架 + 设置面板滑块, S7: 主题下拉, S8: 开关与底部).
@@ -34,6 +39,10 @@ pub struct AppView {
     sound: bool,
     /// S8: 设置面板开关 —— 默认收起, 点击「设置」按钮切换 (对齐旧版 drawer 交互).
     settings_open: bool,
+    /// 计时状态机 (F1/F2) —— 领域状态归视图拥有; tick 由 `_tick_task` 驱动.
+    timer: TimerState,
+    /// tick 定时任务句柄 —— 存于视图保活; drop 即自动取消 (暂停/重置/结束时置 None).
+    _tick_task: Option<Task<()>>,
 }
 
 impl AppView {
@@ -95,7 +104,72 @@ impl AppView {
             sound: true,
             // S8: 设置面板默认收起, 点击「设置」按钮再打开.
             settings_open: false,
+            // 计时状态机以滑块默认值初始化 (25/5/4, F7);
+            // 滑块→计时器的联动属「设置面板联动」任务, 届时补 apply_config + clamp.
+            timer: TimerState::new(25, 5, 4),
+            _tick_task: None,
         }
+    }
+
+    /// 开始/暂停切换 (F3): 运行中→暂停并取消 tick; 否则 start 并按需拉起 tick 任务.
+    fn toggle_start_pause(&mut self, cx: &mut Context<Self>) {
+        if self.timer.is_running() {
+            self.timer.pause();
+            // drop Task 即自动取消定时循环 (async.md "Task Cancellation").
+            self._tick_task = None;
+        } else {
+            self.timer.start();
+            if self.timer.is_running() && self._tick_task.is_none() {
+                self.spawn_tick(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 重置 (F3): 回到就绪, 取消 tick.
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.timer.reset();
+        self._tick_task = None;
+        cx.notify();
+    }
+
+    /// 拉起每秒 tick 任务 (async.md "Periodic Tasks" 模式):
+    /// UI 线程前台循环, 每秒唤醒一次更新 TimerState 并 notify; 非运行态自动退出.
+    fn spawn_tick(&mut self, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(TimerState::TICK_INTERVAL)
+                    .await;
+
+                // 实体已释放或任务被取消时 update 返回 Err → 退出循环.
+                let keep_going = this
+                    .update(cx, |this: &mut Self, cx| {
+                        let event = this.timer.tick();
+                        // P1 任务将在此挂接系统通知/提示音 (§5 文案); 当前仅日志.
+                        match event {
+                            TimerEvent::FocusEnd => {
+                                println!("[lof-timer] 专注时间结束, 开始休息 ~")
+                            }
+                            TimerEvent::BreakEnd => {
+                                println!("[lof-timer] 休息时间结束, 开始专注 ~")
+                            }
+                            TimerEvent::AllFinished => {
+                                println!("[lof-timer] 所有循环完成, 恭喜完成专注~")
+                            }
+                            TimerEvent::None => {}
+                        }
+                        cx.notify();
+                        this.timer.is_running()
+                    })
+                    .unwrap_or(false);
+
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        self._tick_task = Some(task);
     }
 }
 
@@ -148,6 +222,26 @@ impl Render for AppView {
         // S7: 传入视图持有的主题 SelectState 句柄引用 (settings_panel/theme_select_row 读取).
         let theme_select = &self.theme_select;
 
+        // 计时任务: 按钮回调经 cx.listener 写回 timer + tick 任务句柄, 再 notify.
+        let on_reset_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.reset(cx);
+            },
+        );
+        let on_toggle_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.toggle_start_pause(cx);
+            },
+        );
+
+        // 计时展示数据 (拷贝出渲染所需值, 立即结束对 self.timer 的借用).
+        let status_label = self.timer.status().label();
+        let time_text = self.timer.formatted_time();
+        let cycle_text = self.timer.cycle_text();
+        let phase_progress = self.timer.phase_progress();
+        let cycle_progress = self.timer.cycle_progress();
+        let running = self.timer.is_running();
+
         // 主区: 计时内容占满全宽 (状态文字 / 环形进度 / 按钮, 垂直居中),
         // 对齐旧版 drawer-content 布局; 设置面板以覆盖抽屉形式叠在右侧.
         let main_area = div()
@@ -158,42 +252,63 @@ impl Render for AppView {
             .items_center()
             .justify_center()
             .gap(px(28.))
-            // S2: 状态文字, 「就绪」大字置于环形上方
+            // S2: 状态文字, 「就绪」大字置于环形上方 (F5: 随 TimerStatus 动态展示).
             // (旧版: text-3xl font-medium, 前景色 80% 不透明度).
             .child(
                 div()
                     .text_3xl()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.foreground.opacity(0.8))
-                    .child("就绪"),
+                    .child(status_label),
             )
-            // S3/S4: 双层环形进度 + 中心倒计时.
+            // S3/S4: 双层环形进度 + 中心倒计时 (F4: 接入真实进度).
             // 外圈细环 = 循环总进度 (accent); 内圈粗环 = 当前阶段进度 (primary);
-            // 两圈直径不同形成清晰间隙; 静态值: 内环 75% / 外环 25%;
+            // 暂停时 phase_progress 按 previous_status 计算分母 (§5, TimerState 内部处理);
             // 尺寸按缩小后的窗口等比下调 (外环 280px, 倒计时 72px), 保证放得下.
             .child(
-                RadialProgress::new(25.)
+                RadialProgress::new(cycle_progress)
                     .size(px(280.))
                     .thickness(px(4.))
                     .color(theme.accent)
                     .child(
-                        RadialProgress::new(75.)
+                        RadialProgress::new(phase_progress)
                             .size(px(256.))
                             .thickness(px(16.))
                             .color(theme.primary)
-                            .child(center_countdown(theme)),
+                            .child(center_countdown(theme, &time_text, &cycle_text)),
                     ),
             )
-            // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始/设置」.
-            // 旧版 w-18/h-18(=72px); 窗口缩小后下调至 56px; 重置/开始暂停点击暂只 println.
+            // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始(暂停)/设置」.
+            // 旧版 w-18/h-18(=72px); 窗口缩小后下调至 56px;
+            // F3: 中间按钮随运行态切换 Play/Pause 图标与 tooltip (对齐旧版 v-if isTimerRunning).
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .gap(px(16.))
                     .items_center()
-                    .child(icon_button("reset", IconName::RefreshCw, "重置"))
-                    .child(icon_button("start-pause", IconName::Play, "开始/暂停"))
+                    .child(
+                        Button::new("reset")
+                            .ghost()
+                            .icon(IconName::RefreshCw)
+                            .tooltip("重置")
+                            .with_size(px(56.))
+                            .rounded(px(9999.))
+                            .on_click(on_reset_click),
+                    )
+                    .child(
+                        Button::new("start-pause")
+                            .ghost()
+                            .icon(if running {
+                                IconName::Pause
+                            } else {
+                                IconName::Play
+                            })
+                            .tooltip(if running { "暂停" } else { "开始" })
+                            .with_size(px(56.))
+                            .rounded(px(9999.))
+                            .on_click(on_toggle_click),
+                    )
                     // S8: 「设置」按钮 —— 点击切换设置面板展开/收起.
                     .child(
                         Button::new("settings")
@@ -251,8 +366,8 @@ impl Render for AppView {
 }
 
 /// S4: 环心倒计时 —— 大号等宽加粗 MM:SS (primary) + 下方 x/y 循环计数 (accent).
-/// 静态值, 对齐旧版 `Countdown.vue` (text-8xl font-bold mono / text-4xl accent).
-fn center_countdown(theme: &Theme) -> impl IntoElement {
+/// 对齐旧版 `Countdown.vue` (text-8xl font-bold mono / text-4xl accent); 文本随 TimerState 动态.
+fn center_countdown(theme: &Theme, time_text: &str, cycle_text: &str) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -266,7 +381,7 @@ fn center_countdown(theme: &Theme) -> impl IntoElement {
                 .font_weight(FontWeight::BOLD)
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.primary)
-                .child("25:00"),
+                .child(time_text.to_string()),
         )
         // x/y 循环计数, 26px.
         .child(
@@ -274,7 +389,7 @@ fn center_countdown(theme: &Theme) -> impl IntoElement {
                 .text_size(px(26.))
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.accent)
-                .child("1/4"),
+                .child(cycle_text.to_string()),
         )
 }
 
@@ -453,19 +568,5 @@ fn restore_default_button() -> impl IntoElement {
         // 领域派生的稳定 ElementId.
         .on_click(|_event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
             println!("[lof-timer] restore default clicked (S8 placeholder)");
-        })
-}
-
-/// S5: ghost 圆形图标按钮 + tooltip. `id`/`icon`/`tip` 均为静态, 闭包不捕获参数.
-fn icon_button(id: &'static str, icon: IconName, tip: &'static str) -> impl IntoElement {
-    Button::new(id)
-        .ghost()
-        .icon(icon)
-        .tooltip(tip)
-        .with_size(px(56.))
-        .rounded(px(9999.))
-        // S5 静态阶段: 点击仅打日志, 后续接入状态机时改为真实动作.
-        .on_click(|_event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
-            println!("[lof-timer] button clicked (S5 placeholder)");
         })
 }
