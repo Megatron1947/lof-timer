@@ -81,9 +81,10 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       一次性迁移旧 settings.json 已实现; AppView::new 启动加载并初始化滑块/主题/开关/计时器.
       ⚠️ 路径差异说明: Windows 下直接拼 `%APPDATA%\cn.m19.lof-timer` (directories crate 的
       ProjectDirs 会多一层 `<org>\<app>\config`, 与旧版路径不符), 非 Windows 平台用 directories
-- [ ] **P0/M** 设置面板：3× Slider + Select(主题) + Switch×2(自启动/提示音) + 恢复默认按钮 + 版本号；
-      滑块改动 ~500ms 防抖落盘，开关类立即落盘（F6）。组件全有现成的（`slider/select/switch/button`），
-      注意 stateful 组件要持有 `Entity<State>`
+- [x] **P0/M** 设置面板联动 —— AppView 持有 `AppConfig` 作为落盘单一来源:
+      滑块订阅 `SliderEvent::Change` → `TimerState::apply_config`(§5 clamp/立即 FINISHED, 4 新单测)
+      + ~500ms 防抖落盘(drop 旧 Task 重开); 开关/主题/恢复默认立即落盘;
+      恢复默认对齐旧版 resetConfig(滑块 set_value 回默认 + apply_config clamp, 不清空运行时状态)（F6）
 
 ### P1 · 提醒与系统集成
 

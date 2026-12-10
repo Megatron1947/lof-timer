@@ -187,6 +187,38 @@ impl TimerState {
         self.remaining_seconds = 0;
     }
 
+    /// 运行中改配置 (§5, 对齐旧版 updateConfig):
+    /// - 调小专注/休息时间 → 剩余时间 clamp 到新上限 (不延长);
+    /// - 循环次数调到小于已完成数 → 立即 FINISHED 并停止 tick.
+    ///
+    /// 返回是否应停止 tick (即已进入 FINISHED).
+    pub fn apply_config(
+        &mut self,
+        focus_minutes: u32,
+        break_minutes: u32,
+        total_cycles: u32,
+    ) -> bool {
+        self.focus_minutes = focus_minutes;
+        self.break_minutes = break_minutes;
+        self.total_cycles = total_cycles;
+
+        if self.status == TimerStatus::Focusing && self.remaining_seconds > focus_minutes * 60 {
+            self.remaining_seconds = focus_minutes * 60;
+        }
+        if self.status == TimerStatus::Breaking && self.remaining_seconds > break_minutes * 60 {
+            self.remaining_seconds = break_minutes * 60;
+        }
+
+        // 旧版: currentCycle >= totalCycles 时先 clamp 再置 FINISHED (等价于直接置).
+        if self.current_cycle >= total_cycles {
+            self.current_cycle = total_cycles;
+            self.status = TimerStatus::Finished;
+            self.remaining_seconds = 0;
+            return true;
+        }
+        false
+    }
+
     /// MM:SS 展示文本 (对齐旧版 formattedTime). Ready/Finished 时为 00:00.
     pub fn formatted_time(&self) -> String {
         let minutes = self.remaining_seconds / 60;
@@ -386,6 +418,54 @@ mod tests {
         t.start();
         advance(&mut t, 122); // 完成第 1 轮 (专注+休息)
         assert!((t.cycle_progress() - 25.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn apply_config_clamps_remaining_when_shrunk() {
+        // §5: 运行中调小专注时间 → 剩余 clamp 到新上限 (不延长).
+        let mut t = TimerState::new(2, 1, 4); // 专注 120s
+        t.start();
+        advance(&mut t, 30); // 剩 90s
+        assert!(!t.apply_config(1, 1, 4)); // 新上限 60s → clamp
+        assert_eq!(t.remaining_seconds(), 60);
+
+        // 调大不延长.
+        t.apply_config(5, 1, 4);
+        assert_eq!(t.remaining_seconds(), 60);
+    }
+
+    #[test]
+    fn apply_config_clamps_breaking_remaining() {
+        let mut t = TimerState::new(1, 1, 4);
+        t.start();
+        advance(&mut t, 62); // 切入休息后再走 1s → 剩 59s
+        assert_eq!(t.status(), TimerStatus::Breaking);
+        t.apply_config(1, 1, 4); // 休息上限仍 60s → 不变
+        assert_eq!(t.remaining_seconds(), 59);
+    }
+
+    #[test]
+    fn apply_config_cycles_below_completed_finishes() {
+        // §5: 循环次数调到小于已完成数 → 立即 FINISHED 并停止 tick.
+        let mut t = TimerState::new(1, 1, 4);
+        t.start();
+        advance(&mut t, 122); // 完成第 1 轮
+        assert_eq!(t.current_cycle(), 1);
+        assert!(!t.apply_config(1, 1, 2)); // total=2 > cycle=1 → 继续
+        assert_eq!(t.status(), TimerStatus::Focusing);
+
+        assert!(t.apply_config(1, 1, 1)); // total=1 <= cycle=1 → FINISHED
+        assert_eq!(t.status(), TimerStatus::Finished);
+        assert_eq!(t.remaining_seconds(), 0);
+        assert_eq!(t.cycle_text(), "1/1");
+    }
+
+    #[test]
+    fn apply_config_ready_state_unaffected() {
+        // Ready (cycle=0) 下调配置不触发 FINISHED (total >= 1).
+        let mut t = TimerState::new(25, 5, 4);
+        assert!(!t.apply_config(30, 10, 2));
+        assert_eq!(t.status(), TimerStatus::Ready);
     }
 
     #[test]

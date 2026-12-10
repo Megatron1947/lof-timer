@@ -9,14 +9,20 @@
 //! 计时任务: AppView 持有 `TimerState` (领域状态归视图拥有, coding guides "State ownership"),
 //! tick 用 `cx.spawn` + `background_executor().timer(1s)` 循环实现 (async.md "Periodic Tasks"),
 //! Task 句柄存于视图 —— drop 即自动取消 (暂停/重置/结束时置 None).
+//!
+//! 设置面板联动 (F6/F7): AppView 持有 `AppConfig` 作为落盘单一来源;
+//! 滑块 Change 事件 → apply_config clamp + ~500ms 防抖落盘 (§5);
+//! 开关/主题/恢复默认 → 立即落盘.
 
-use crate::config;
+use std::{path::PathBuf, time::Duration};
+
+use crate::config::{self, AppConfig};
 use crate::radial_progress::RadialProgress;
 use crate::timer::{TimerEvent, TimerState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::slider::{Slider, SliderState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode};
 use gpui_kit::{
@@ -47,18 +53,73 @@ pub struct AppView {
     timer: TimerState,
     /// tick 定时任务句柄 —— 存于视图保活; drop 即自动取消 (暂停/重置/结束时置 None).
     _tick_task: Option<Task<()>>,
+    /// F7: 当前配置 —— 落盘单一来源; 滑块/开关/主题变更时重建并持久化.
+    config: AppConfig,
+    /// F7: 配置文件路径 (None = 平台目录不可用, 仅内存运行不落盘).
+    config_path: Option<PathBuf>,
+    /// 防抖落盘任务句柄 (§5 ~500ms): 每次变更 drop 旧任务重开 —— 即重置计时.
+    _save_task: Option<Task<()>>,
+    /// 三个滑块的 Change 事件订阅句柄 (coding guides: 订阅句柄保存在属主视图).
+    _slider_subscriptions: Vec<Subscription>,
+}
+
+/// 滑块对应的配置字段 (F6: 专注/休息/循环).
+#[derive(Clone, Copy)]
+enum SliderField {
+    Focus,
+    Break,
+    Cycles,
 }
 
 impl AppView {
+    /// 订阅单个滑块的 Change 事件 (§5/F6):
+    /// 写回对应配置字段 → timer.apply_config (clamp / 可能 FINISHED) → ~500ms 防抖落盘.
+    fn subscribe_slider(
+        cx: &mut Context<Self>,
+        state: &Entity<SliderState>,
+        field: SliderField,
+    ) -> Subscription {
+        cx.subscribe(
+            state,
+            move |this: &mut Self,
+                  _: Entity<SliderState>,
+                  event: &SliderEvent,
+                  cx: &mut Context<Self>| {
+                // 只处理 Change (拖动中持续更新); Release 已被其前面的 Change 覆盖.
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
+                let v = value.end().round() as u32; // step 为整数, round 防浮点误差
+                this.config = match field {
+                    SliderField::Focus => this.config.with_focus_time(v),
+                    SliderField::Break => this.config.with_break_time(v),
+                    SliderField::Cycles => this.config.with_total_cycles(v),
+                };
+                // §5: 运行中改配置 → clamp 剩余时间 / 可能立即 FINISHED (停 tick).
+                let finished = this.timer.apply_config(
+                    this.config.focus_time(),
+                    this.config.break_time(),
+                    this.config.total_cycles(),
+                );
+                if finished {
+                    // drop Task 取消 tick.
+                    this._tick_task = None;
+                }
+                this.schedule_save(cx);
+                cx.notify();
+            },
+        )
+    }
     /// S6: 创建三个 SliderState (取值范围/步进沿用旧版 F7):
     /// 专注 5–60 step5; 休息 5–25 step5; 循环 1–10 —— 初始值从加载的配置读取.
     /// S7: 创建主题 SelectState (THEME_OPTIONS), 选中项从配置读取,
     /// 并订阅 SelectEvent::Confirm, 收到确认时经 Theme::change 切换主题.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // F7: 启动加载配置 (缺失/损坏 → 默认值); 滑块/开关/计时器均以加载值初始化.
-        // 落盘触发 (滑块防抖/开关立即) 属「设置面板联动」任务.
-        let config = config::config_file_path()
-            .map(|path| config::load(&path))
+        let config_path = config::config_file_path();
+        let config = config_path
+            .as_ref()
+            .map(|path| config::load(path))
             .unwrap_or_default();
 
         let focus_minutes = cx.new(|_| {
@@ -97,18 +158,25 @@ impl AppView {
                 cx,
             )
         });
-        // S7: 订阅 SelectEvent::Confirm —— 确认时经 Theme::change 切换主题并刷新窗口.
+        // S7/F8: 订阅 SelectEvent::Confirm —— 确认时持久化主题选择并立即切换 (旧版 setTheme 语义).
         // window 已被上面的闭包 move, 故改用不带 window 的 cx.subscribe;
         // 回调签名: (&mut Self, Entity<Emitter>, &Evt, &mut Context<Self>), 主题切换不需要 window.
         let _theme_subscription = cx.subscribe(
             &theme_select,
-            |_: &mut Self,
+            |this: &mut Self,
              _: Entity<SelectState<Vec<&'static str>>>,
              _: &SelectEvent<Vec<&'static str>>,
              cx| {
-                // Theme::change 切换主题并刷新窗口 (静态选中即可交付 S7).
-                // ThemeMode 由当前主题模式推断 (light/dark).
-                let mode = if cx.theme().is_dark() {
+                // 以选中值为准 (而非当前主题推断), 持久化后立即切换.
+                let selected = this
+                    .theme_select
+                    .read(cx)
+                    .selected_value()
+                    .cloned()
+                    .unwrap_or_default();
+                this.config = this.config.with_theme(selected);
+                this.persist(); // F7: 主题选择立即落盘.
+                let mode = if selected == "dark" {
                     ThemeMode::Dark
                 } else {
                     ThemeMode::Light
@@ -117,6 +185,13 @@ impl AppView {
                 cx.notify();
             },
         );
+
+        // 设置面板联动: 订阅三个滑块的 Change 事件 → 更新计时器 (clamp) + 防抖落盘 (§5).
+        let _slider_subscriptions = vec![
+            Self::subscribe_slider(cx, &focus_minutes, SliderField::Focus),
+            Self::subscribe_slider(cx, &break_minutes, SliderField::Break),
+            Self::subscribe_slider(cx, &total_cycles, SliderField::Cycles),
+        ];
 
         Self {
             focus_minutes,
@@ -137,7 +212,75 @@ impl AppView {
                 config.total_cycles(),
             ),
             _tick_task: None,
+            config,
+            config_path,
+            _save_task: None,
+            _slider_subscriptions,
         }
+    }
+
+    /// 持久化当前配置到磁盘 (失败仅日志, 对齐旧版 catch→console.error).
+    fn persist(&self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        if let Err(e) = config::save(&self.config, path) {
+            eprintln!("[lof-timer] 保存配置失败: {e}");
+        }
+    }
+
+    /// §5 防抖落盘 (~500ms): drop 旧任务重开新任务 —— 每次变更重置计时器,
+    /// 拖动过程中不频繁写盘, 停止操作 500ms 后落盘一次.
+    fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        self._save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            this.update(cx, |this, _| this.persist()).ok();
+        }));
+    }
+
+    /// 恢复默认 (F6/F7, 对齐旧版 resetConfig): 配置回默认值并立即落盘;
+    /// 滑块/主题/开关回默认; 计时器走 apply_config clamp 语义 (不清空运行时状态).
+    fn restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let defaults = AppConfig::default();
+        self.config = defaults.clone();
+
+        // 滑块回默认值 (set_value 不发 Change 事件, 无回调回环).
+        self.focus_minutes.update(cx, |s, cx| {
+            s.set_value(defaults.focus_time() as f32, window, cx)
+        });
+        self.break_minutes.update(cx, |s, cx| {
+            s.set_value(defaults.break_time() as f32, window, cx)
+        });
+        self.total_cycles.update(cx, |s, cx| {
+            s.set_value(defaults.total_cycles() as f32, window, cx)
+        });
+
+        // 主题回 light (若 set_selected_index 不触发 Confirm 则此处显式切换, 幂等).
+        let theme_index = THEME_OPTIONS.iter().position(|t| *t == defaults.theme());
+        self.theme_select.update(cx, |s, cx| {
+            s.set_selected_index(theme_index.map(IndexPath::new), window, cx);
+        });
+        Theme::change(ThemeMode::Light, None, cx);
+
+        // 开关回默认.
+        self.autostart = defaults.auto_start();
+        self.sound = defaults.sound();
+
+        // 计时器: 旧版 resetConfig 走 updateConfig clamp 语义 (不清空运行时状态).
+        let finished = self.timer.apply_config(
+            defaults.focus_time(),
+            defaults.break_time(),
+            defaults.total_cycles(),
+        );
+        if finished {
+            // drop Task 取消 tick (§5: 循环数调到小于已完成数 → 立即停止).
+            self._tick_task = None;
+        }
+
+        self.persist(); // 恢复默认立即落盘.
+        cx.notify();
     }
 
     /// 开始/暂停切换 (F3): 运行中→暂停并取消 tick; 否则 start 并按需拉起 tick 任务.
@@ -223,16 +366,28 @@ impl Render for AppView {
         let sound = self.sound;
         // S8: 开关回调 —— cx.listener 捕获视图实体, 写回字段并 notify
         // (coding guides "State ownership": 受控 toggle, 回调只报告意图, 视图写回并刷新).
+        // F7: 开关类设置立即落盘 (§5).
         let on_autostart_change = cx.listener(
             |this: &mut Self, checked: &bool, _: &mut Window, cx: &mut Context<Self>| {
                 this.autostart = *checked;
+                this.config = this.config.with_auto_start(*checked);
+                this.persist();
                 cx.notify();
             },
         );
         let on_sound_change = cx.listener(
             |this: &mut Self, checked: &bool, _: &mut Window, cx: &mut Context<Self>| {
                 this.sound = *checked;
+                this.config = this.config.with_sound(*checked);
+                this.persist();
                 cx.notify();
+            },
+        );
+
+        // F6/F7: 恢复默认按钮回调 —— 全量重置并立即落盘.
+        let on_restore_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                this.restore_defaults(window, cx);
             },
         );
 
@@ -370,7 +525,15 @@ impl Render for AppView {
                 theme_select,
                 switch_row("autostart", "自动启动", autostart, on_autostart_change),
                 switch_row("sound", "提示音", sound, on_sound_change),
-                restore_default_button(),
+                // S8/F6: 恢复默认按钮 —— ghost 全宽文本按钮 (对齐旧版 btn-ghost w-full).
+                Button::new("restore-default")
+                    .ghost()
+                    .label("恢复默认设置")
+                    .w_full()
+                    .with_size(px(36.))
+                    .mt(px(24.))
+                    // 领域派生的稳定 ElementId.
+                    .on_click(on_restore_click),
                 [
                     SliderSpec {
                         label: "专注时间",
@@ -583,19 +746,4 @@ fn switch_row(
                 .on_change(on_change)
                 .accessibility_label(label),
         )
-}
-
-/// S8: 恢复默认按钮 —— ghost 全宽文本按钮 (对齐旧版 btn-ghost w-full).
-/// S8 静态阶段: 点击仅打日志, 落盘/重置逻辑属后续配置任务.
-fn restore_default_button() -> impl IntoElement {
-    Button::new("restore-default")
-        .ghost()
-        .label("恢复默认设置")
-        .w_full()
-        .with_size(px(36.))
-        .mt(px(24.))
-        // 领域派生的稳定 ElementId.
-        .on_click(|_event: &ClickEvent, _window: &mut Window, _cx: &mut App| {
-            println!("[lof-timer] restore default clicked (S8 placeholder)");
-        })
 }

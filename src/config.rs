@@ -73,8 +73,39 @@ impl AppConfig {
         self.sound
     }
 
-    // (builders / compact reader 等留待「设置面板联动」与 P2 精简模式任务按需添加,
-    // 避免未消费代码触发 clippy dead_code.)
+    // ---- builders (设置面板联动: 变更时重建配置并落盘) ----
+
+    pub fn with_focus_time(&self, v: u32) -> Self {
+        let mut next = self.clone();
+        next.focus_time = v;
+        next
+    }
+    pub fn with_break_time(&self, v: u32) -> Self {
+        let mut next = self.clone();
+        next.break_time = v;
+        next
+    }
+    pub fn with_total_cycles(&self, v: u32) -> Self {
+        let mut next = self.clone();
+        next.total_cycles = v;
+        next
+    }
+    pub fn with_theme(&self, v: impl Into<String>) -> Self {
+        let mut next = self.clone();
+        next.theme = v.into();
+        next
+    }
+    pub fn with_auto_start(&self, v: bool) -> Self {
+        let mut next = self.clone();
+        next.auto_start = v;
+        next
+    }
+    pub fn with_sound(&self, v: bool) -> Self {
+        let mut next = self.clone();
+        next.sound = v;
+        next
+    }
+    // (compact reader/builder 留待 P2 精简模式任务按需添加.)
 
     /// 从 TOML 值宽松提取 (F7 校验语义的纯函数实现, 便于单测):
     /// 数值仅接受正整数 (u32 范围内), 否则回退默认; theme 空串回退 light;
