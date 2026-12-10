@@ -822,7 +822,8 @@ impl Render for AppView {
                     .occlude()
                     .on_click(on_scrim_click),
             );
-            // 面板头部关闭按钮 (设计指南: sheet header 留 close affordance).
+            // 面板底部「关闭」按钮 —— 避开顶部悬停顶栏的「关闭应用」按钮
+            // (顶栏占顶部 64px 且在最前层, 头部右侧 ✕ 会与其重叠误触).
             let on_settings_close = cx.listener(
                 |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                     this.settings_open = false;
@@ -846,10 +847,10 @@ impl Render for AppView {
                     .on_click(on_restore_click),
                 Button::new("settings-close")
                     .ghost()
-                    .icon(IconName::Close)
-                    .tooltip("关闭设置")
-                    .with_size(px(28.))
-                    .rounded(px(9999.))
+                    .label("关闭")
+                    .w_full()
+                    .with_size(px(36.))
+                    .mt(px(8.))
                     // 领域派生的稳定 ElementId.
                     .on_click(on_settings_close),
                 [
@@ -1131,20 +1132,13 @@ fn settings_panel(
                         .text_color(theme.primary)
                         .child("设置"),
                 )
-                // 右侧组: 版本号 + 关闭按钮 (设计指南: sheet header 留 close affordance).
+                // 右侧: 版本号. ⚠️ 关闭按钮不放头部 —— 顶栏热区占顶部 64px 且
+                // 后挂载在最前层, 头部右侧 ✕ 会与顶栏「关闭应用」按钮重叠误触.
                 .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.foreground.opacity(0.5))
-                                .child("v1.0.1"),
-                        )
-                        .child(close_button),
+                        .text_xs()
+                        .text_color(theme.foreground.opacity(0.5))
+                        .child("v1.0.1"),
                 ),
         )
         // 专注时间: 5–60, step 5, 默认 25.
@@ -1159,6 +1153,9 @@ fn settings_panel(
         .child(autostart_row)
         .child(sound_row)
         .child(restore_button)
+        // 关闭抽屉按钮置底部 —— 避开顶部悬停顶栏 (64px) 的「关闭应用」按钮,
+        // 两者同处右上角会视觉/点击双重冲突 (顶栏后挂载在最前层).
+        .child(close_button)
 }
 
 /// S6: 单个滑块行 —— label + 当前值 (右对齐加粗), 下方 Slider
