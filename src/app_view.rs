@@ -14,6 +14,9 @@
 //! 设置面板联动 (F6/F7): AppView 持有 `AppConfig` 作为落盘单一来源;
 //! 滑块 Change 事件 → apply_config clamp + ~500ms 防抖落盘 (§5);
 //! 开关/主题/恢复默认 → 立即落盘.
+//!
+//! F19/P3 骨架屏: 配置加载为异步 (后台线程读盘, 不阻塞首帧), 未就绪时 render()
+//! 渲染 Skeleton 占位; 完成后 finish_init 装填真实值并切入真实 UI.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -28,6 +31,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
@@ -120,6 +124,8 @@ pub struct AppView {
     /// F10/P2: 悬停顶栏可见态 —— 默认隐藏, 鼠标移入顶部热区淡入;
     /// v1.0.1 修复沿用旧版策略: 最小化/关闭前先置 false, 防恢复后 hover 残留.
     navbar_hovered: bool,
+    /// F19/P3: 配置加载完成标志 —— false 时 render() 渲染骨架屏 (旧版 v-if="!initialized").
+    initialized: bool,
     /// F9/P2: 精简模式 —— 窗口 280×135 + 界面仅剩倒计时与悬停顶栏;
     /// 初始值从配置读取 (F7), 切换时立即落盘.
     compact: bool,
@@ -179,44 +185,40 @@ impl AppView {
     /// S7: 创建主题 SelectState (THEME_OPTIONS), 选中项从配置读取,
     /// 并订阅 SelectEvent::Confirm, 收到确认时经 Theme::change 切换主题.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // F7: 启动加载配置 (缺失/损坏 → 默认值); 滑块/开关/计时器均以加载值初始化.
+        // F7/F19: 配置路径先行确定; 加载本身异步化 (旧版为 Tauri store IPC 异步加载),
+        // 首帧以默认值占位构建视图并渲染骨架屏, 后台读盘完成后 finish_init 装填真实值.
         let config_path = config::config_file_path();
-        let config = config_path
-            .as_ref()
-            .map(|path| config::load(path))
-            .unwrap_or_default();
+        let defaults = AppConfig::default();
 
         let focus_minutes = cx.new(|_| {
             SliderState::new()
                 .min(5.)
                 .max(60.)
                 .step(5.)
-                .default_value(config.focus_time() as f32)
+                .default_value(defaults.focus_time() as f32)
         });
         let break_minutes = cx.new(|_| {
             SliderState::new()
                 .min(5.)
                 .max(25.)
                 .step(5.)
-                .default_value(config.break_time() as f32)
+                .default_value(defaults.break_time() as f32)
         });
         let total_cycles = cx.new(|_cx| {
             SliderState::new()
                 .min(1.)
                 .max(10.)
-                .default_value(config.total_cycles() as f32)
+                .default_value(defaults.total_cycles() as f32)
         });
 
-        // S7/P3: 主题下拉 —— 选项由 ThemeRegistry 动态生成; F7: 选中项从配置读取
-        // (旧名 light/dark 经别名迁移, 不在列表内则回退首项 = Default Light).
+        // S7/P3: 主题下拉 —— 选项由 ThemeRegistry 动态生成; 首帧选中默认项,
+        // 持久化主题在 finish_init 中装填 (旧名 light/dark 经别名迁移).
         // 实体创建走 cx.new (闭包内 cx 为 &mut Context<SelectState>), window 由本函数参数捕获传入
         // (对齐 gpui-kit open_window 内部 base::Root::new 的创建模式).
         let theme_names = theme_options(cx);
-        let theme_index = find_theme_index(&theme_names, config.theme()).unwrap_or(0);
+        let theme_index = find_theme_index(&theme_names, defaults.theme()).unwrap_or(0);
         let theme_select = cx
             .new(|cx| SelectState::new(theme_names, Some(IndexPath::new(theme_index)), window, cx));
-        // P3/F8: 启动应用持久化主题 (旧名经别名迁移; 未命中保持默认 Light).
-        apply_named_theme(config.theme(), cx);
         // S7/F8: 订阅 SelectEvent::Confirm —— 确认时持久化主题选择并立即切换 (旧版 setTheme 语义).
         // window 已被上面的闭包 move, 故改用不带 window 的 cx.subscribe;
         // 回调签名: (&mut Self, Entity<Emitter>, &Evt, &mut Context<Self>), 主题切换不需要 window.
@@ -247,52 +249,116 @@ impl AppView {
             Self::subscribe_slider(cx, &total_cycles, SliderField::Cycles),
         ];
 
-        // F9: 先取出 compact (config 随后被 move 进结构体).
-        let initial_compact = config.compact();
-        let mut this = Self {
+        // F19/P3: 首帧以默认值占位构建 (骨架屏覆盖, 用户不可见真实控件),
+        // 配置加载完成后由 finish_init 装填真实值.
+        let this = Self {
             focus_minutes,
             break_minutes,
             total_cycles,
             theme_select,
             _theme_subscription,
-            // S8/F7: 开关初始值从配置读取 (默认: 自启动关/提示音开).
-            autostart: config.auto_start(),
-            sound: config.sound(),
+            // S8/F7: 开关初始占位默认值 (自启动关/提示音开), finish_init 装填配置值.
+            autostart: defaults.auto_start(),
+            sound: defaults.sound(),
             // S8: 设置面板默认收起, 点击「设置」按钮再打开.
             settings_open: false,
-            // 计时状态机以配置值初始化 (F7);
-            // 滑块→计时器的联动属「设置面板联动」任务, 届时补 apply_config + clamp.
+            // 计时状态机以默认值占位; finish_init 经 apply_config 装填配置值
+            // (READY 态仅更新分母, start() 置满剩余时间).
             timer: TimerState::new(
-                config.focus_time(),
-                config.break_time(),
-                config.total_cycles(),
+                defaults.focus_time(),
+                defaults.break_time(),
+                defaults.total_cycles(),
             ),
             _tick_task: None,
-            config,
+            config: defaults,
             config_path,
             _save_task: None,
             _slider_subscriptions,
             window_handle: window.window_handle(),
             navbar_hovered: false,
-            // F9: 精简模式初始值从配置读取; 若启动即处于精简态, 立即收缩窗口
-            // (旧版 watch(compact) 非 immediate 存在此缺口, 新版修正).
-            compact: initial_compact,
+            // F9: 精简态在 finish_init 中按配置收缩 (骨架屏阶段统一完整模式布局,
+            // 对齐旧版 —— compact 同样来自异步加载的配置).
+            compact: false,
             normal_size: None,
+            initialized: false,
         };
-        if this.compact {
-            this.normal_size = Some(window.bounds().size);
+
+        // F19/P3: 异步配置加载 —— 后台线程读盘 (不阻塞首帧渲染), 完成后借出窗口装填.
+        // detach(): 一次性任务, drop 句柄不取消 (对齐 Task::detach 语义, scheduler executor.rs:610).
+        let path = this.config_path.clone();
+        let handle = this.window_handle;
+        cx.spawn(async move |this, cx| {
+            let config = match path {
+                Some(path) => {
+                    cx.background_executor()
+                        .spawn(async move { config::load(&path) })
+                        .await
+                }
+                None => AppConfig::default(),
+            };
+            // 滑块/下拉 set_value 与紧凑收缩均需 &mut Window —— 经 update_window 借出真实窗口
+            // (AppContext::update_window, gpui-pre app/context.rs:802); 窗口已关闭则静默跳过.
+            let _ = cx.update_window(handle, |_view, window, app| {
+                let _ = this.update(app, |this, ctx| this.finish_init(config, window, ctx));
+            });
+        })
+        .detach();
+        this
+    }
+
+    /// F19/P3: 配置加载完成 —— 装填全部控件真实值并切入真实 UI.
+    /// window 由调用方 (init 任务) 经 update_window 借出; 滑块/下拉 set_value 需要 &mut Window.
+    fn finish_init(&mut self, config: AppConfig, window: &mut Window, cx: &mut Context<Self>) {
+        // 滑块回配置值 (set_value 不发 Change 事件, 无回调回环).
+        self.focus_minutes.update(cx, |s, cx| {
+            s.set_value(config.focus_time() as f32, window, cx)
+        });
+        self.break_minutes.update(cx, |s, cx| {
+            s.set_value(config.break_time() as f32, window, cx)
+        });
+        self.total_cycles.update(cx, |s, cx| {
+            s.set_value(config.total_cycles() as f32, window, cx)
+        });
+
+        // 主题下拉回配置项 + 应用持久化主题 (旧名经别名迁移; 未命中保持默认 Light).
+        let names = theme_options(cx);
+        let theme_index = find_theme_index(&names, config.theme());
+        self.theme_select.update(cx, |s, cx| {
+            s.set_selected_index(theme_index.map(IndexPath::new), window, cx);
+        });
+        apply_named_theme(config.theme(), cx);
+
+        // 开关回配置值 (受控 Switch 的 checked 来源).
+        self.autostart = config.auto_start();
+        self.sound = config.sound();
+
+        // 计时器装填配置值 (READY 态: apply_config 仅更新分母, start() 置满剩余时间).
+        self.timer.apply_config(
+            config.focus_time(),
+            config.break_time(),
+            config.total_cycles(),
+        );
+
+        // F9: 精简持久化 → 立即收缩 + 置顶/隐藏任务栏 (Windows-only, 其他平台静默降级);
+        // 旧版 watch(compact) 非 immediate 存在启动缺口, 新版修正.
+        if config.compact() {
+            self.compact = true;
+            self.normal_size = Some(window.bounds().size);
             let sf = window.scale_factor();
             window.resize(Size {
                 width: px(280.) * sf,
                 height: px(135.) * sf,
             });
-            // F9: 启动即精简态 → 同步置顶/隐藏任务栏 (Windows-only, 其他平台静默降级).
             #[cfg(windows)]
             if let Some(hwnd) = win32::hwnd_of(window) {
                 win32::set_compact_chrome(hwnd, true);
             }
         }
-        this
+
+        // F7/F19: 记录配置并切入真实 UI (加载不回写磁盘, 对齐旧版).
+        self.config = config;
+        self.initialized = true;
+        cx.notify();
     }
 
     /// P1/E: 应用内通知兑底 (§5 文案逐字; 失败静默降级仅日志, 对齐旧版 catch→console.error).
@@ -466,6 +532,33 @@ impl Render for AppView {
         // F12/P2: 动态窗口标题 (§5 规则) —— 每次渲染同步 (tick/交互均经 notify
         // 触发重渲); SetWindowText 同值开销可忽略, 无需缓存去重.
         window.set_window_title(&self.timer.window_title());
+
+        // F19/P3: 配置未加载完成 → 骨架屏占位 (旧版 v-if="!initialized" + DaisyUI skeleton):
+        // 状态条 / 圆环 / 三按钮占位, 尺寸对应真实 UI (环外径 280px / 按钮 56px);
+        // Skeleton 自带脉冲动画, 颜色取 cx.theme().skeleton (gpui-component skeleton.rs).
+        if !self.initialized {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(28.))
+                // 状态文字占位 (旧版 h-8 w-24).
+                .child(Skeleton::new().w(px(96.)).h(px(32.)))
+                // 圆环占位 (旧版 h-80 w-80 rounded-full; 新版环外径 280px).
+                .child(Skeleton::new().w(px(280.)).h(px(280.)).rounded(px(9999.)))
+                // 按钮行占位 (旧版 3× h-14 w-14 rounded-full gap-4; 新版按钮 56px).
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(16.))
+                        .child(Skeleton::new().w(px(56.)).h(px(56.)).rounded(px(9999.)))
+                        .child(Skeleton::new().w(px(56.)).h(px(56.)).rounded(px(9999.)))
+                        .child(Skeleton::new().w(px(56.)).h(px(56.)).rounded(px(9999.))),
+                );
+        }
 
         // 先取出滑块当前值 (不可变读, 立即结束), 再借用主题构建元素;
         // 设置面板/滑块的辅助函数已不再需要 cx, 无借用冲突.

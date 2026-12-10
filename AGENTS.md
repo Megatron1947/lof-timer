@@ -129,7 +129,12 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       字体/radius/mode，edit() 收尾自动 sync_base+refresh_windows）；启动应用持久化主题；
       旧配置 light/dark 经 `legacy_theme_alias` 纯函数迁移（2 新单测），未知名回退默认；
       选择即切换 + 立即落盘保持旧交互（F8）
-- [ ] **P3/E** 配置加载骨架屏（`gpui_kit::component::skeleton`）（F19）
+- [x] **P3/E** 配置加载骨架屏 —— ✅ 完成：配置加载异步化（旧版 Tauri IPC 语义对齐）：
+      `cx.spawn` + `background_executor().spawn(config::load)` 后台读盘不阻塞首帧，
+      `.detach()` 一次性任务；完成后经 `update_window` 借出窗口调 `finish_init`
+      （滑块 set_value / 主题装填 / 开关 / 计时器 apply_config / 紧凑收缩）并置
+      `initialized=true`；render() 在 !initialized 时渲染 Skeleton 占位（状态条/圆环/
+      三按钮，尺寸对应真实 UI，自带脉冲动画取 theme().skeleton）（F19）
 - [x] **P3/E** 快进按钮（提前实现以便验证通知链路）：`cfg!(debug_assertions)` + 运行中才渲染
       (对齐旧版 v-if), `TimerState::fast_forward` 剩余置 1s; P2 悬停顶栏完成后移入顶栏（F18）
 
