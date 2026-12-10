@@ -75,7 +75,18 @@ fn main() {
         // 0.13.0 起 open_window 异步开窗并返回 Task<Result<...>>; 无需结果时 detach_and_log_err
         // (注意: 丢弃未完成的 Task 会取消开窗请求, 必须显式 detach).
         let task = open_window(options, cx, |window, cx| {
-            cx.new(|_cx| app_view::AppView::new(window, _cx))
+            let view = cx.new(|_cx| app_view::AppView::new(window, _cx));
+            // 设计指南 (Overlays): Escape 收起最上层 overlay —— 设置抽屉.
+            // observe_keystrokes 在按键解析后触发 (app.rs:2968), detach 后持续生效
+            // 直到订阅目标 drop (subscription.rs:275).
+            let observer_view = view.clone();
+            cx.observe_keystrokes(move |event: &KeystrokeEvent, _, app| {
+                if event.keystroke.key == "escape" {
+                    observer_view.update(app, |this, ctx| this.close_settings(ctx));
+                }
+            })
+            .detach();
+            view
         });
         task.detach_and_log_err(cx);
     });

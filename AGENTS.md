@@ -209,6 +209,10 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
   降级为瞬时切换（视觉差异，交互语义不变）。
 - **启动即紧凑模式**：旧版 `watch(compact)` 非 immediate，持久化 compact=true 时启动窗口仍为
   正常尺寸（旧版缺口）；新版在 `AppView::new` 中立即收缩修正。
+- **设置抽屉关闭方式（有意改进，非回归）**：旧版仅能再点「设置」按钮收起（面板打开时
+  按钮被覆盖，实际无法收起）；新版三种方式：① 点击侧边栏外区域（全窗口透明遮罩 +
+  `occlude()` BlockMouse 阻断底层穿透，div.rs:1296）② 面板头部 ✕ 关闭按钮
+  ③ Escape 键（设计指南 Overlays 要求；main.rs `observe_keystrokes` → `close_settings`）。
 - **紧凑模式倒计时字号**：旧版 text-8xl(96px) 在 135px 高窗口内溢出（视觉偏上/裁剪）；
   新版紧凑模式用 52/18px，内容块 (~90px) 小于容器高度，flex 居中真正生效。
 - **置顶/隐藏任务栏（Windows-only）**：GPUI 无公开 API，经 `src/win32.rs` 直接操作 HWND

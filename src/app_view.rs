@@ -394,6 +394,15 @@ impl AppView {
         }));
     }
 
+    /// 设计指南 (Overlays): Escape 收起最上层 overlay —— 设置抽屉.
+    /// 由 main.rs 的 observe_keystrokes 回调经 Entity::update 调用.
+    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings_open && !self.compact {
+            self.settings_open = false;
+            cx.notify();
+        }
+    }
+
     /// 恢复默认 (F6/F7, 对齐旧版 resetConfig): 配置回默认值并立即落盘;
     /// 滑块/主题/开关回默认; 计时器走 apply_config clamp 语义 (不清空运行时状态).
     fn restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -792,6 +801,34 @@ impl Render for AppView {
         // 右侧覆盖抽屉 (S6 滑块 / S7 主题下拉 / S8 开关与底部). 旧版宽度 w-80 = 320px,
         // 窗口缩小后下调至 240px.
         if !compact && settings_open {
+            // 点击侧边栏外区域收起 (设计指南: sheet 应可关闭): 全窗口透明遮罩,
+            // occlude() → HitboxBehavior::BlockMouse (div.rs:1296), 阻断底层按钮的
+            // click/hover 穿透; 插入在面板之前 → 面板 hitbox 在前层仍可交互,
+            // 悬停顶栏后挂载亦不受影响.
+            let on_scrim_click = cx.listener(
+                |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    this.settings_open = false;
+                    cx.notify();
+                },
+            );
+            root = root.child(
+                div()
+                    .id("settings-scrim")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .occlude()
+                    .on_click(on_scrim_click),
+            );
+            // 面板头部关闭按钮 (设计指南: sheet header 留 close affordance).
+            let on_settings_close = cx.listener(
+                |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    this.settings_open = false;
+                    cx.notify();
+                },
+            );
             root = root.child(settings_panel(
                 theme,
                 theme_name,
@@ -807,6 +844,14 @@ impl Render for AppView {
                     .mt(px(24.))
                     // 领域派生的稳定 ElementId.
                     .on_click(on_restore_click),
+                Button::new("settings-close")
+                    .ghost()
+                    .icon(IconName::Close)
+                    .tooltip("关闭设置")
+                    .with_size(px(28.))
+                    .rounded(px(9999.))
+                    // 领域派生的稳定 ElementId.
+                    .on_click(on_settings_close),
                 [
                     SliderSpec {
                         label: "专注时间",
@@ -1036,6 +1081,9 @@ struct SliderSpec<'a> {
 /// S7: 主题行 label「主题」+ Select (静态选中 light/dark).
 /// S8: 自启动/提示音 Switch 行 + 恢复默认按钮 (受控 toggle, 回调经 cx.listener 写回视图).
 /// 布局对齐旧版 Settings.vue 抽屉 (bg-base-200, 宽度见调用方).
+// 设置面板为纯装配函数, 各行元素由调用方预组装后传入 (SliderSpec 同模式);
+// 参数多但均为领域语义明确的行元素, 不再拆分结构体.
+#[allow(clippy::too_many_arguments)]
 fn settings_panel(
     theme: &Theme,
     theme_name: &str,
@@ -1043,6 +1091,7 @@ fn settings_panel(
     autostart_row: impl IntoElement,
     sound_row: impl IntoElement,
     restore_button: impl IntoElement,
+    close_button: impl IntoElement,
     rows: [SliderSpec<'_>; 3],
 ) -> impl IntoElement {
     // 先取出各行 (不借用 cx), 再流式组装.
@@ -1082,11 +1131,20 @@ fn settings_panel(
                         .text_color(theme.primary)
                         .child("设置"),
                 )
+                // 右侧组: 版本号 + 关闭按钮 (设计指南: sheet header 留 close affordance).
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(theme.foreground.opacity(0.5))
-                        .child("v1.0.1"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.foreground.opacity(0.5))
+                                .child("v1.0.1"),
+                        )
+                        .child(close_button),
                 ),
         )
         // 专注时间: 5–60, step 5, 默认 25.
