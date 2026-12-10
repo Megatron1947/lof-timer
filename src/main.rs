@@ -3,6 +3,8 @@ mod app_view;
 mod config;
 pub mod radial_progress;
 pub mod timer;
+#[cfg(windows)]
+mod win32;
 
 use gpui_kit::*;
 
@@ -59,6 +61,9 @@ fn main() {
             // update_transparency (gpui-pre-linux x11/window.rs:301), 均已源码核实.
             // 完整模式根容器仍画不透明主题色, 仅紧凑模式透出桌面 (对齐旧版行为).
             window_background: WindowBackgroundAppearance::Transparent,
+            // F11/P2: 对齐旧版 Tauri decorations:false —— 不可调整大小 (去掉 WS_THICKFRAME
+            // 边框); gpui-pre-windows Normal kind 本就无 WS_CAPTION, 默认即无边框.
+            is_resizable: false,
             ..Default::default()
         };
 

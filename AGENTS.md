@@ -98,14 +98,18 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ### P2 · 窗口与外壳行为
 
-- [ ] **P2/M~H** 无边框窗口 + 拖拽区域：需核实 GPUI Windows 平台的 frameless/dragging 支持方式
-      （§7），拖拽排除交互元素（F11）
-- [ ] **P2/H** 透明背景窗口：旧版 `decorations:false + transparent:true`。需核实 GPUI 透明度支持；
-      不支持则降级为不透明主题色背景并在 §5 行为差异中记录（F11/F8）
-- [ ] **P2/M~H** 精简模式：运行时切换窗口尺寸 380×680 ⇄ 280×135 + 置顶 + 隐藏任务栏；
+- [x] **P2/M~H** 无边框窗口 + 拖拽区域 —— ✅ Windows 默认即无边框（gpui-pre-windows Normal kind
+      仅 `WS_SYSMENU` 无 `WS_CAPTION`，window.rs:504-517）+ `is_resizable:false`；拖拽用根容器
+      `.window_control_area(WindowControlArea::Drag)` → hit test 映射 HTCAPTION（events.rs:991），
+      OS 原生处理拖动；交互元素自带 hitbox 天然排除（F11）。⏳ 实机效果待 Windows 验证
+- [x] **P2/H** 透明背景窗口 —— ✅ `window_background: WindowBackgroundAppearance::Transparent`
+      （Windows DWM composition attribute / X11 update_transparency，§7）；仅紧凑模式根容器不画
+      `.bg()` 透出桌面，完整模式保持主题色（对齐旧版行为）（F11/F8）
+- [x] **P2/M~H** 精简模式：运行时切换窗口尺寸 380×680 ⇄ 280×135 + 置顶 + 隐藏任务栏；
       精简界面 = 仅倒计时 + 悬停顶栏（重置/开始暂停/快进(dev)）（F9）。平台 API 需核实（§7）
-      —— ⏳ 部分完成：尺寸切换(`Window::resize`)+紧凑 UI+持久化+启动即紧凑修正 已落地；
-      **置顶/隐藏任务栏未做**（GPUI 无公开 API，需 Windows HWND + Win32 路线，见 §7）
+      —— ✅ 尺寸切换(`Window::resize`)+紧凑 UI+持久化+启动即紧凑修正 已落地；置顶/隐藏任务栏
+      经 `src/win32.rs` HWND 路线实现（WS_EX_TOOLWINDOW + SetWindowPos TOPMOST，随模式切换），
+      Windows-only、其他平台静默降级；⏳ 实机效果待 Windows 验证
 - [x] **P2/E~M** 悬停顶栏：默认透明、移入淡入，含 模式切换 / 最小化 / 关闭；修复「恢复后 hover 残留」
       —— ✅ 完成：hover 残留修复沿用旧版策略（最小化/关闭前先重置 hover 态，无需窗口激活事件）；
       淡入动画降级为瞬时切换（见 §5 差异说明）（F10）
@@ -186,6 +190,10 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
   正常尺寸（旧版缺口）；新版在 `AppView::new` 中立即收缩修正。
 - **紧凑模式倒计时字号**：旧版 text-8xl(96px) 在 135px 高窗口内溢出（视觉偏上/裁剪）；
   新版紧凑模式用 52/18px，内容块 (~90px) 小于容器高度，flex 居中真正生效。
+- **置顶/隐藏任务栏（Windows-only）**：GPUI 无公开 API，经 `src/win32.rs` 直接操作 HWND
+  （精简态加 WS_EX_TOOLWINDOW + 清 WS_EX_APPWINDOW → 隐藏任务栏；SetWindowPos(HWND_TOPMOST)
+  → 置顶）。非 Windows 平台静默降级（不置顶、正常显示任务栏），行为差异仅影响开发环境。
+  ⏳ WSL2/Linux 无法实机验证，需在真实 Windows 上回归。
 
 ---
 
@@ -250,8 +258,9 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       （window.rs:2972）；close 拦截：旧版 close=退出无拦截需求，默认行为即可；
       `App::on_window_closed` 仅为关闭后通知
 - [x] frameless 拖拽：**`start_window_move` 在 Windows 是 no-op**（gpui-pre-windows 未实现，
-      走 platform.rs:1472 默认空实现）—— 需 HWND + `PostMessage(WM_NCLBUTTONDOWN, HTCAPTION)`；
-      HWND 获取同上（HasWindowHandle）；拖拽排除交互元素在应用层 on_mouse_down 判定
+      走 platform.rs:1472 默认空实现）—— ✅ 已改用 `Div::window_control_area(WindowControlArea::Drag)`：
+      hit test 命中 Drag 区域时后端映射为 HTCAPTION（gpui-pre-windows events.rs:991），由 OS 原生
+      拖动，无需手动 PostMessage；交互元素自带 hitbox 天然排除拖拽。已实现于紧凑/完整两分支根容器
 - [x] `set_window_title` ✓ `Window::set_window_title(&str)`（window.rs:3670）—— 已实现：
       render() 每次同步 `timer.window_title()`（F12，含单测）
 - [x] 周期 tick ✓ 已落地：`cx.spawn` + `background_executor().timer(1s)` 循环，Task drop 即取消

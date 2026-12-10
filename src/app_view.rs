@@ -19,6 +19,8 @@ use std::{path::PathBuf, time::Duration};
 use crate::config::{self, AppConfig};
 use crate::radial_progress::RadialProgress;
 use crate::timer::{TimerEvent, TimerState};
+#[cfg(windows)]
+use crate::win32;
 use gpui_kit::assets::IconName;
 // F10: Div 的 .id()/.on_hover() 属于 InteractiveElement / StatefulInteractiveElement
 // trait (核实 div.rs:802/1352/4219), 需将 trait 带入作用域才能调用.
@@ -247,6 +249,11 @@ impl AppView {
                 width: px(280.) * sf,
                 height: px(135.) * sf,
             });
+            // F9: 启动即精简态 → 同步置顶/隐藏任务栏 (Windows-only, 其他平台静默降级).
+            #[cfg(windows)]
+            if let Some(hwnd) = win32::hwnd_of(window) {
+                win32::set_compact_chrome(hwnd, true);
+            }
         }
         this
     }
@@ -365,6 +372,12 @@ impl AppView {
         } else if let Some(size) = self.normal_size.take() {
             // 退出精简: 恢复快照尺寸.
             window.resize(size);
+        }
+        // F9: 置顶 + 隐藏任务栏随模式切换 (Windows-only HWND 路线, §7;
+        // 其他平台无此 API, 静默降级).
+        #[cfg(windows)]
+        if let Some(hwnd) = win32::hwnd_of(window) {
+            win32::set_compact_chrome(hwnd, !self.compact);
         }
         self.compact = !self.compact;
         // F7/F9: compact 属开关类设置, 立即落盘 (§5).
@@ -616,6 +629,11 @@ impl Render for AppView {
                     px(52.),
                     px(18.),
                 ))
+                // F11/P2: 拖拽区域 —— 非交互区按住即拖动窗口 (对齐旧版 App.vue
+                // startDragging). Windows 后端将 WindowControlArea::Drag hitbox 映射为
+                // HTCAPTION (gpui-pre-windows events.rs:991), 由 OS 原生处理拖动;
+                // 按钮/滑块等交互元素自带 hitbox, 天然排除拖拽 (§5 拖拽排除).
+                .window_control_area(gpui_kit::WindowControlArea::Drag)
         } else {
             div()
                 .relative()
@@ -624,6 +642,8 @@ impl Render for AppView {
                 .flex_row()
                 .bg(theme.background)
                 .text_color(theme.foreground)
+                // F11/P2: 完整模式同样支持非交互区拖拽 (见紧凑分支注释).
+                .window_control_area(gpui_kit::WindowControlArea::Drag)
                 .child(main_area)
         };
 
