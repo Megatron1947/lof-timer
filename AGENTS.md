@@ -178,7 +178,8 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ## 6. 开发规范与资料（写代码前必读）
 
-**gpui-kit skill（本机已安装，路径）**：`C:\Users\Administrator\.agents\skills\gpui-kit\SKILL.md`
+**gpui-kit skill（项目级，随仓库工具管理，不入库）**：`.pi/skills/gpui-kit/SKILL.md`
+（另有 `.pi/skills/gpui-kit-design-guides/`；`.pi/` 已在 .gitignore）
 - **Coding Guides（规范性要求，非参考建议）**：该目录下 `references/coding-guides.md`。
   新模块/新功能先读 "Architecture at a glance" + "Rules for coding agents"，再读对应章节。
 - **Design Guides**：skill `gpui-kit-design-guides`；未安装时取官方文档站「设计指南」章节（见下）
