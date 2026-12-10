@@ -219,6 +219,14 @@ impl TimerState {
         false
     }
 
+    /// 快进 (F18): 仅运行中生效, 剩余时间置为 1s 以便快速测试阶段切换
+    /// (对齐旧版 fastForward).
+    pub fn fast_forward(&mut self) {
+        if self.is_running() {
+            self.remaining_seconds = 1;
+        }
+    }
+
     /// MM:SS 展示文本 (对齐旧版 formattedTime). Ready/Finished 时为 00:00.
     pub fn formatted_time(&self) -> String {
         let minutes = self.remaining_seconds / 60;
@@ -418,6 +426,21 @@ mod tests {
         t.start();
         advance(&mut t, 122); // 完成第 1 轮 (专注+休息)
         assert!((t.cycle_progress() - 25.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn fast_forward_only_while_running() {
+        // F18: 仅运行中生效, 置剩余 1s.
+        let mut t = TimerState::new(25, 5, 4);
+        t.fast_forward(); // Ready → 无效果
+        assert_eq!(t.remaining_seconds(), 0);
+
+        t.start();
+        advance(&mut t, 10);
+        t.fast_forward();
+        assert_eq!(t.remaining_seconds(), 1);
+        advance(&mut t, 2); // 1s 后归零展示, 再下一 tick 切阶段
+        assert_eq!(t.status(), TimerStatus::Breaking);
     }
 
     #[test]

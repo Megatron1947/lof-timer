@@ -88,8 +88,9 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ### P1 · 提醒与系统集成
 
-- [ ] **P1/E** 应用内通知兜底：阶段切换/完成时用 `window.push_notification(...)`（gpui-kit WindowExt），
-      文案沿用 §5。此项可先行交付，替代 OS Toast
+- [x] **P1/E** 应用内通知兜底 —— tick 任务侧无 &mut Window, 经 `AppContext::update_window`
+      (存 `window_handle`) 借出窗口后调 `WindowExt::push_notification`; 文案逐字沿用 §5,
+      失败静默降级仅日志 (对齐旧版 catch)
 - [ ] **P1/H** Windows 系统级 Toast 通知：调研外部 crate / `windows` API；注意旧实现有权限请求流程，
       原生方案语义不同，允许降级为「应用内通知 + 提示音」并在 UI 上说明（F16）
 - [ ] **P1/E~M** 开机自启：Windows Run 注册表读写（`winreg` 或 `autostart` crate），启动时读回真实状态；
@@ -117,7 +118,8 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - [ ] **P3/E~M** 主题系统：**直接采用 gpui-kit 自带的成套主题方案**（`cx.theme()` tokens + `Theme::change`/命名主题），
       **不 1:1 复刻 DaisyUI 的 35 个主题**（F8）；默认 light；主题下拉列出 gpui-kit 可用主题并动态生成，保持旧交互（选择即切换 + 持久化）
 - [ ] **P3/E** 配置加载骨架屏（`gpui_kit::component::skeleton`）（F19）
-- [ ] **P3/E** 快进按钮：仅 debug build 显示，剩余置 1s（F18）
+- [x] **P3/E** 快进按钮（提前实现以便验证通知链路）：`cfg!(debug_assertions)` + 运行中才渲染
+      (对齐旧版 v-if), `TimerState::fast_forward` 剩余置 1s; P2 悬停顶栏完成后移入顶栏（F18）
 
 ### P4 · 收尾与发布
 

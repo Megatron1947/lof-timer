@@ -21,13 +21,14 @@ use crate::radial_progress::RadialProgress;
 use crate::timer::{TimerEvent, TimerState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode};
+use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode, WindowExt};
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Task, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
 };
 
 /// gpui-kit 可用主题列表 (P3 任务扩展为动态生成; F8: 不 1:1 复刻 DaisyUI 35 主题).
@@ -61,6 +62,9 @@ pub struct AppView {
     _save_task: Option<Task<()>>,
     /// 三个滑块的 Change 事件订阅句柄 (coding guides: 订阅句柄保存在属主视图).
     _slider_subscriptions: Vec<Subscription>,
+    /// P1/E: 窗口句柄 —— tick 任务无 &mut Window, 经 AppContext::update_window
+    /// 借出窗口后调 WindowExt::push_notification (应用内通知兑底).
+    window_handle: AnyWindowHandle,
 }
 
 /// 滑块对应的配置字段 (F6: 专注/休息/循环).
@@ -216,6 +220,19 @@ impl AppView {
             config_path,
             _save_task: None,
             _slider_subscriptions,
+            window_handle: window.window_handle(),
+        }
+    }
+
+    /// P1/E: 应用内通知兑底 (§5 文案逐字; 失败静默降级仅日志, 对齐旧版 catch→console.error).
+    fn notify(&self, title: &str, message: &str, cx: &mut Context<Self>) {
+        let note = Notification::new().title(title).message(message);
+        // tick 任务侧无 &mut Window —— 经 AppContext::update_window (gpui-pre app/context.rs)
+        // 从句柄借出窗口; 失败 (窗口已关闭等) 仅日志.
+        if let Err(e) = cx.update_window(self.window_handle, |_view, window, cx| {
+            window.push_notification(note, cx);
+        }) {
+            eprintln!("[lof-timer] 推送应用内通知失败: {e}");
         }
     }
 
@@ -318,16 +335,12 @@ impl AppView {
                 let keep_going = this
                     .update(cx, |this: &mut Self, cx| {
                         let event = this.timer.tick();
-                        // P1 任务将在此挂接系统通知/提示音 (§5 文案); 当前仅日志.
+                        // P1/E: 应用内通知兑底 (§5 文案逐字); OS Toast/提示音属后续任务.
                         match event {
-                            TimerEvent::FocusEnd => {
-                                println!("[lof-timer] 专注时间结束, 开始休息 ~")
-                            }
-                            TimerEvent::BreakEnd => {
-                                println!("[lof-timer] 休息时间结束, 开始专注 ~")
-                            }
+                            TimerEvent::FocusEnd => this.notify("专注时间结束", "开始休息 ~", cx),
+                            TimerEvent::BreakEnd => this.notify("休息时间结束", "开始专注 ~", cx),
                             TimerEvent::AllFinished => {
-                                println!("[lof-timer] 所有循环完成, 恭喜完成专注~")
+                                this.notify("所有循环完成", "恭喜完成专注~", cx)
                             }
                             TimerEvent::None => {}
                         }
@@ -426,6 +439,65 @@ impl Render for AppView {
         let cycle_progress = self.timer.cycle_progress();
         let running = self.timer.is_running();
 
+        // S5/F18: 按钮行 —— 重置 / 开始(暂停) / [快进: 仅 debug build 且运行中]
+        // (对齐旧版 v-if isTimerRunning && devMode; P2 悬停顶栏完成后将移入顶栏)
+        // / 设置.
+        let mut button_row = div()
+            .flex()
+            .flex_row()
+            .gap(px(16.))
+            .items_center()
+            .child(
+                Button::new("reset")
+                    .ghost()
+                    .icon(IconName::RefreshCw)
+                    .tooltip("重置")
+                    .with_size(px(56.))
+                    .rounded(px(9999.))
+                    .on_click(on_reset_click),
+            )
+            .child(
+                Button::new("start-pause")
+                    .ghost()
+                    .icon(if running {
+                        IconName::Pause
+                    } else {
+                        IconName::Play
+                    })
+                    .tooltip(if running { "暂停" } else { "开始" })
+                    .with_size(px(56.))
+                    .rounded(px(9999.))
+                    .on_click(on_toggle_click),
+            );
+        if cfg!(debug_assertions) && running {
+            // F18: 快进回调 —— 剩余置 1s, 便于快速验证阶段切换与通知.
+            let on_fast_forward_click = cx.listener(
+                |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    this.timer.fast_forward();
+                    cx.notify();
+                },
+            );
+            button_row = button_row.child(
+                Button::new("fast-forward")
+                    .ghost()
+                    .icon(IconName::FastForward)
+                    .tooltip("快进")
+                    .with_size(px(56.))
+                    .rounded(px(9999.))
+                    .on_click(on_fast_forward_click),
+            );
+        }
+        button_row = button_row.child(
+            // S8: 「设置」按钮 —— 点击切换设置面板展开/收起.
+            Button::new("settings")
+                .ghost()
+                .icon(IconName::Settings)
+                .tooltip("设置")
+                .with_size(px(56.))
+                .rounded(px(9999.))
+                .on_click(on_settings_click),
+        );
+
         // 主区: 计时内容占满全宽 (状态文字 / 环形进度 / 按钮, 垂直居中),
         // 对齐旧版 drawer-content 布局; 设置面板以覆盖抽屉形式叠在右侧.
         let main_area = div()
@@ -465,45 +537,7 @@ impl Render for AppView {
             // S5: 按钮行 —— ghost 圆形图标按钮 + tooltip「重置/开始(暂停)/设置」.
             // 旧版 w-18/h-18(=72px); 窗口缩小后下调至 56px;
             // F3: 中间按钮随运行态切换 Play/Pause 图标与 tooltip (对齐旧版 v-if isTimerRunning).
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(16.))
-                    .items_center()
-                    .child(
-                        Button::new("reset")
-                            .ghost()
-                            .icon(IconName::RefreshCw)
-                            .tooltip("重置")
-                            .with_size(px(56.))
-                            .rounded(px(9999.))
-                            .on_click(on_reset_click),
-                    )
-                    .child(
-                        Button::new("start-pause")
-                            .ghost()
-                            .icon(if running {
-                                IconName::Pause
-                            } else {
-                                IconName::Play
-                            })
-                            .tooltip(if running { "暂停" } else { "开始" })
-                            .with_size(px(56.))
-                            .rounded(px(9999.))
-                            .on_click(on_toggle_click),
-                    )
-                    // S8: 「设置」按钮 —— 点击切换设置面板展开/收起.
-                    .child(
-                        Button::new("settings")
-                            .ghost()
-                            .icon(IconName::Settings)
-                            .tooltip("设置")
-                            .with_size(px(56.))
-                            .rounded(px(9999.))
-                            .on_click(on_settings_click),
-                    ),
-            );
+            .child(button_row);
 
         // 根容器: 主区 + (可选) 右侧设置抽屉.
         let mut root = div()
