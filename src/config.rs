@@ -72,6 +72,10 @@ impl AppConfig {
     pub fn sound(&self) -> bool {
         self.sound
     }
+    /// F9: 精简模式状态 (P2 任务启用).
+    pub fn compact(&self) -> bool {
+        self.compact
+    }
 
     // ---- builders (设置面板联动: 变更时重建配置并落盘) ----
 
@@ -105,7 +109,12 @@ impl AppConfig {
         next.sound = v;
         next
     }
-    // (compact reader/builder 留待 P2 精简模式任务按需添加.)
+    /// F9: 精简模式状态 builder (P2 任务启用).
+    pub fn with_compact(&self, v: bool) -> Self {
+        let mut next = self.clone();
+        next.compact = v;
+        next
+    }
 
     /// 从 TOML 值宽松提取 (F7 校验语义的纯函数实现, 便于单测):
     /// 数值仅接受正整数 (u32 范围内), 否则回退默认; theme 空串回退 light;

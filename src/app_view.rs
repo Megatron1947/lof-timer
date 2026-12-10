@@ -30,7 +30,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode, WindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
+    ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
@@ -71,6 +71,11 @@ pub struct AppView {
     /// F10/P2: 悬停顶栏可见态 —— 默认隐藏, 鼠标移入顶部热区淡入;
     /// v1.0.1 修复沿用旧版策略: 最小化/关闭前先置 false, 防恢复后 hover 残留.
     navbar_hovered: bool,
+    /// F9/P2: 精简模式 —— 窗口 280×135 + 界面仅剩倒计时与悬停顶栏;
+    /// 初始值从配置读取 (F7), 切换时立即落盘.
+    compact: bool,
+    /// F9: 进入精简模式前的正常尺寸 —— 退出时据此恢复 (避免硬编码 main.rs 的动态尺寸).
+    normal_size: Option<Size<Pixels>>,
 }
 
 /// 滑块对应的配置字段 (F6: 专注/休息/循环).
@@ -203,7 +208,9 @@ impl AppView {
             Self::subscribe_slider(cx, &total_cycles, SliderField::Cycles),
         ];
 
-        Self {
+        // F9: 先取出 compact (config 随后被 move 进结构体).
+        let initial_compact = config.compact();
+        let mut this = Self {
             focus_minutes,
             break_minutes,
             total_cycles,
@@ -228,7 +235,20 @@ impl AppView {
             _slider_subscriptions,
             window_handle: window.window_handle(),
             navbar_hovered: false,
+            // F9: 精简模式初始值从配置读取; 若启动即处于精简态, 立即收缩窗口
+            // (旧版 watch(compact) 非 immediate 存在此缺口, 新版修正).
+            compact: initial_compact,
+            normal_size: None,
+        };
+        if this.compact {
+            this.normal_size = Some(window.bounds().size);
+            let sf = window.scale_factor();
+            window.resize(Size {
+                width: px(280.) * sf,
+                height: px(135.) * sf,
+            });
         }
+        this
     }
 
     /// P1/E: 应用内通知兑底 (§5 文案逐字; 失败静默降级仅日志, 对齐旧版 catch→console.error).
@@ -326,6 +346,30 @@ impl AppView {
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.timer.reset();
         self._tick_task = None;
+        cx.notify();
+    }
+
+    /// F9/P2: 切换精简模式 —— 窗口 380×680(动态) ⇄ 280×135 + 界面仅剩倒计时与悬停顶栏.
+    /// API 核实: Window::resize(Size<Pixels>) (window.rs:3515), Pixels 为物理像素,
+    /// 故紧凑尺寸需乘 scale_factor; 正常尺寸取进入前 window.bounds() 快照而非硬编码
+    /// (main.rs 按显示器动态计算). 置顶/隐藏任务栏属 Windows-only HWND 路线, 待后续提交.
+    fn toggle_compact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.compact {
+            // 进入精简: 快照正常尺寸后收缩.
+            self.normal_size = Some(window.bounds().size);
+            let sf = window.scale_factor();
+            window.resize(Size {
+                width: px(280.) * sf,
+                height: px(135.) * sf,
+            });
+        } else if let Some(size) = self.normal_size.take() {
+            // 退出精简: 恢复快照尺寸.
+            window.resize(size);
+        }
+        self.compact = !self.compact;
+        // F7/F9: compact 属开关类设置, 立即落盘 (§5).
+        self.config = self.config.with_compact(self.compact);
+        self.persist();
         cx.notify();
     }
 
@@ -441,6 +485,12 @@ impl Render for AppView {
                 this.toggle_start_pause(cx);
             },
         );
+        // F9: 「切换模式」回调 —— 精简/完整互切 (窗口尺寸 + 界面形态).
+        let on_mode_toggle_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                this.toggle_compact(window, cx);
+            },
+        );
 
         // 计时展示数据 (拷贝出渲染所需值, 立即结束对 self.timer 的借用).
         let status_label = self.timer.status().label();
@@ -480,24 +530,8 @@ impl Render for AppView {
                     .rounded(px(9999.))
                     .on_click(on_toggle_click),
             );
-        if cfg!(debug_assertions) && running {
-            // F18: 快进回调 —— 剩余置 1s, 便于快速验证阶段切换与通知.
-            let on_fast_forward_click = cx.listener(
-                |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                    this.timer.fast_forward();
-                    cx.notify();
-                },
-            );
-            button_row = button_row.child(
-                Button::new("fast-forward")
-                    .ghost()
-                    .icon(IconName::FastForward)
-                    .tooltip("快进")
-                    .with_size(px(56.))
-                    .rounded(px(9999.))
-                    .on_click(on_fast_forward_click),
-            );
-        }
+        // F18: 快进已移入悬停顶栏 (对齐旧版 Navbar v-if isTimerRunning && devMode,
+        // 两种模式均可用); 完整模式按钮行回归旧版 Buttons.vue: 重置/开始(暂停)/设置.
         button_row = button_row.child(
             // S8: 「设置」按钮 —— 点击切换设置面板展开/收起.
             Button::new("settings")
@@ -550,20 +584,35 @@ impl Render for AppView {
             // F3: 中间按钮随运行态切换 Play/Pause 图标与 tooltip (对齐旧版 v-if isTimerRunning).
             .child(button_row);
 
-        // 根容器: 主区 + (可选) 右侧设置抽屉.
-        let mut root = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_row()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .child(main_area);
+        // F9/P2: 根容器按模式分支 —— 精简模式仅剩居中倒计时 (+悬停顶栏, 旧版
+        // Countdown 独立居中 pb-3); 完整模式 = 主区 + (可选) 右侧设置抽屉.
+        // 两分支同为 Div 类型, if/else 直接赋值.
+        let compact = self.compact;
+        let mut root = if compact {
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.background)
+                .text_color(theme.foreground)
+                .child(center_countdown(theme, &time_text, &cycle_text))
+        } else {
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_row()
+                .bg(theme.background)
+                .text_color(theme.foreground)
+                .child(main_area)
+        };
 
-        // S8: 设置面板仅在 settings_open 时渲染 (默认收起, 点击「设置」打开);
+        // S8: 设置面板仅在完整模式且 settings_open 时渲染 (精简模式无设置入口, 对齐旧版);
         // 右侧覆盖抽屉 (S6 滑块 / S7 主题下拉 / S8 开关与底部). 旧版宽度 w-80 = 320px,
         // 窗口缩小后下调至 240px.
-        if settings_open {
+        if !compact && settings_open {
             root = root.child(settings_panel(
                 theme,
                 theme_value,
@@ -599,9 +648,10 @@ impl Render for AppView {
             ));
         }
 
-        // F10/P2: 悬停顶栏 —— 顶部 64px 热区 (对齐旧版 Navbar h-16), 默认透明,
-        // 鼠标移入淡入; 含 最小化/关闭 (切换模式按钮随 F9 精简模式一并加入).
-        // on_hover 核实: div.rs:698 StatefulInteractiveElement::on_hover(&bool, ...);
+        // F10/P2 + F9: 悬停顶栏 —— 顶部 64px 热区 (对齐旧版 Navbar h-16), 默认透明,
+        // 鼠标移入淡入. 左组: 精简模式专属 重置/开始(暂停) + dev&运行中 快进
+        // (对齐旧版 v-if); 右组: 切换模式/最小化/关闭 (两种模式均有).
+        // on_hover 核实: div.rs:1707 StatefulInteractiveElement::on_hover(&bool, ...);
         // 旧版 transition-opacity 300ms 动画 GPUI 无 CSS transition, 降级为瞬时切换 (§5 差异记录位).
         let navbar_opacity = if self.navbar_hovered { 1.0 } else { 0.0 };
         let on_minimize_click = cx.listener(
@@ -638,37 +688,122 @@ impl Render for AppView {
                     }
                 },
             ))
-            .child(
+            .child({
+                // 左组: 精简模式专属控制 (旧版 Navbar navbar-start v-if="compact") + dev 快进.
+                let mut nav_left = div().flex().flex_row().items_center().gap(px(4.));
+                if compact {
+                    // 注: listener 句柄非 Copy, 顶栏按钮单独创建实例 (与主按钮行各自持有).
+                    let on_nav_reset = cx.listener(
+                        |this: &mut Self,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+                            this.reset(cx);
+                        },
+                    );
+                    let on_nav_toggle = cx.listener(
+                        |this: &mut Self,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+                            this.toggle_start_pause(cx);
+                        },
+                    );
+                    nav_left = nav_left
+                        // F3/F9: 重置.
+                        .child(
+                            Button::new("nav-reset")
+                                .ghost()
+                                .icon(IconName::RefreshCw)
+                                .tooltip("重置")
+                                .with_size(px(36.))
+                                .rounded(px(9999.))
+                                .on_click(on_nav_reset),
+                        )
+                        // F3/F9: 开始/暂停.
+                        .child(
+                            Button::new("nav-start-pause")
+                                .ghost()
+                                .icon(if running {
+                                    IconName::Pause
+                                } else {
+                                    IconName::Play
+                                })
+                                .tooltip(if running { "暂停" } else { "开始" })
+                                .with_size(px(36.))
+                                .rounded(px(9999.))
+                                .on_click(on_nav_toggle),
+                        );
+                }
+                if cfg!(debug_assertions) && running {
+                    // F18: 快进 —— 仅 debug build 且运行中 (对齐旧版 devMode 门控).
+                    let on_nav_ff = cx.listener(
+                        |this: &mut Self,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+                            this.timer.fast_forward();
+                            cx.notify();
+                        },
+                    );
+                    nav_left = nav_left.child(
+                        Button::new("nav-fast-forward")
+                            .ghost()
+                            .icon(IconName::FastForward)
+                            .tooltip("快进")
+                            .with_size(px(36.))
+                            .rounded(px(9999.))
+                            .on_click(on_nav_ff),
+                    );
+                }
+
                 div()
                     .flex()
                     .flex_row()
-                    .justify_end()
+                    .justify_between()
                     .items_center()
-                    .gap(px(4.))
                     .px(px(12.))
                     .pt(px(8.))
                     .opacity(navbar_opacity)
-                    // F3/F10: 最小化 —— ghost 圆形图标按钮 + tooltip (对齐旧版).
+                    .child(nav_left)
                     .child(
-                        Button::new("minimize")
-                            .ghost()
-                            .icon(IconName::Minus)
-                            .tooltip("最小化")
-                            .with_size(px(36.))
-                            .rounded(px(9999.))
-                            .on_click(on_minimize_click),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            // F9: 切换模式 —— 精简/完整互切.
+                            .child(
+                                Button::new("toggle-mode")
+                                    .ghost()
+                                    .icon(IconName::Contrast)
+                                    .tooltip("切换模式")
+                                    .with_size(px(36.))
+                                    .rounded(px(9999.))
+                                    .on_click(on_mode_toggle_click),
+                            )
+                            // F3/F10: 最小化 —— ghost 圆形图标按钮 + tooltip (对齐旧版).
+                            .child(
+                                Button::new("minimize")
+                                    .ghost()
+                                    .icon(IconName::Minus)
+                                    .tooltip("最小化")
+                                    .with_size(px(36.))
+                                    .rounded(px(9999.))
+                                    .on_click(on_minimize_click),
+                            )
+                            // F10: 关闭.
+                            .child(
+                                Button::new("close-window")
+                                    .ghost()
+                                    .icon(IconName::X)
+                                    .tooltip("关闭")
+                                    .with_size(px(36.))
+                                    .rounded(px(9999.))
+                                    .on_click(on_close_click),
+                            ),
                     )
-                    // F10: 关闭.
-                    .child(
-                        Button::new("close-window")
-                            .ghost()
-                            .icon(IconName::X)
-                            .tooltip("关闭")
-                            .with_size(px(36.))
-                            .rounded(px(9999.))
-                            .on_click(on_close_click),
-                    ),
-            );
+            });
         root = root.child(hover_strip);
         root
     }
