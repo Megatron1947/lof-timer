@@ -39,8 +39,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size,
-    Styled as _, Subscription, Task, Window, div, px,
+    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Subscription, Task,
+    Window, div, px,
 };
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
@@ -737,28 +737,13 @@ impl Render for AppView {
             // F3: 中间按钮随运行态切换 Play/Pause 图标与 tooltip (对齐旧版 v-if isTimerRunning).
             .child(button_row);
 
-        // F11/P2: 窗口拖拽 —— 两条互补路径覆盖全平台 (均经源码核实):
-        // - Windows: `window_control_area(Drag)` → WM_NCHITTEST 映射 HTCAPTION
-        //   (gpui-pre-windows events.rs:991), OS 原生处理拖动;
-        //   但 X11 后端 `on_hit_test_window_control` 是空实现 (x11/window.rs:1770),
-        //   Drag area 在 Linux/WSLg 下无效.
-        // - X11/Wayland: `Window::start_window_move()` 发送 _NET_WM_MOVERESIZE
-        //   (x11/window.rs:1862 / wayland/window.rs:2124), 但 Windows 是 no-op
-        //   (gpui-pre platform.rs:1472 默认空实现).
-        // 故两者同时挂载: mousedown 时调 start_window_move (Linux 生效, Windows no-op),
-        // Drag hitbox 在 Windows 生效 —— 触发时机对齐旧版 App.vue 的 mousedown+左键语义.
-        // Listener 句柄非 Copy/Clone (impl Fn 不透明类型), 两个根容器分支各需一个实例.
-        // 内联创建避开闭包捕获 &mut Context 的生命周期问题.
-        let on_root_mouse_down = cx.listener(
-            |_: &mut Self, _: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>| {
-                window.start_window_move();
-            },
-        );
-        let on_main_area_mouse_down = cx.listener(
-            |_: &mut Self, _: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>| {
-                window.start_window_move();
-            },
-        );
+        // F11/P2: 窗口拖拽 —— 仅用 Windows Drag hitbox (WM_NCHITTEST→HTCAPTION).
+        // ⚠️ X11/Wayland 的 start_window_move() 会 ungrab_pointer + _NET_WM_MOVERESIZE,
+        //   吞掉后续 mouseup → 按钮/滑块 click/drag 全部失效 (即使加 default_prevented()
+        //   守卫也无法覆盖 Slider/Switch —— 它们不调 prevent_default).
+        //   X11 后端 on_hit_test_window_control 是空实现 (x11/window.rs:1770),
+        //   Drag area 在 Linux/WSLg 下无效 —— 开发环境用 WM 自带方式移动 (Alt+drag).
+        //   目标平台 Windows 的 Drag hitbox 路径完整可用.
 
         // F9/P2: 根容器按模式分支 —— 精简模式仅剩居中倒计时 (+悬停顶栏, 旧版
         // Countdown 独立居中 pb-3); 完整模式 = 主区 + (可选) 右侧设置抽屉.
@@ -790,8 +775,6 @@ impl Render for AppView {
                 // HTCAPTION (gpui-pre-windows events.rs:991), 由 OS 原生处理拖动;
                 // 按钮/滑块等交互元素自带 hitbox, 天然排除拖拽 (§5 拖拽排除).
                 .window_control_area(gpui_kit::WindowControlArea::Drag)
-                // X11/Wayland 路径 (Windows no-op), 见上方拖拽注释.
-                .on_mouse_down(MouseButton::Left, on_root_mouse_down)
         } else {
             div()
                 .relative()
@@ -802,8 +785,6 @@ impl Render for AppView {
                 .text_color(theme.foreground)
                 // F11/P2: 完整模式同样支持非交互区拖拽 (见紧凑分支注释).
                 .window_control_area(gpui_kit::WindowControlArea::Drag)
-                // X11/Wayland 路径 (Windows no-op), 见上方拖拽注释.
-                .on_mouse_down(MouseButton::Left, on_main_area_mouse_down)
                 .child(main_area)
         };
 

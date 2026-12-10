@@ -102,12 +102,14 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       仅 `WS_SYSMENU` 无 `WS_CAPTION`，window.rs:504-517）+ `is_resizable:false`；拖拽用根容器
       `.window_control_area(WindowControlArea::Drag)` → hit test 映射 HTCAPTION（events.rs:991），
       OS 原生处理拖动；交互元素自带 hitbox 天然排除（F11）。
-      ⚠️ **平台差异修正**：X11 后端 `on_hit_test_window_control` 是空实现
-      （gpui-pre-linux x11/window.rs:1770），Drag area 在 Linux/WSLg 下无效；而
-      `Window::start_window_move()` 在 X11/Wayland 有效（_NET_WM_MOVERESIZE /
-      toplevel._move）、Windows no-op。故两者同时挂载：`on_mouse_down(Left)` 调
-      `start_window_move` + Drag hitbox，触发时机对齐旧版 App.vue mousedown+左键语义。
-      ⏳ WSLg 实机拖拽待验证；Windows 待回归
+      ⚠️ **平台差异**：X11 后端 `on_hit_test_window_control` 是空实现
+      （gpui-pre-linux x11/window.rs:1770），Drag area 在 Linux/WSLg 下无效；
+      `Window::start_window_move()` 在 X11/Wayland 有效但会 ungrab_pointer +
+      _NET_WM_MOVERESIZE，吞掉后续 mouseup → 按钮/滑块 click/drag 全部失效
+      （即使加 default_prevented() 守卫也无法覆盖 Slider/Switch —— 它们不调
+      prevent_default）。故仅保留 Windows Drag hitbox 路径；Linux/WSLg 开发环境
+      用 WM 自带方式移动窗口（Alt+drag / Super+drag）。
+      ⏳ Windows 实机拖拽待回归
 - [x] **P2/H** 透明背景窗口 —— ✅ `window_background: WindowBackgroundAppearance::Transparent`
       （Windows DWM composition attribute / X11 update_transparency，§7）；仅紧凑模式根容器不画
       `.bg()` 透出桌面，完整模式保持主题色（对齐旧版行为）（F11/F8）
@@ -276,14 +278,15 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - [x] 最小化 ✓ `Window::minimize_window()`（window.rs:7610）；关闭 ✓ `Window::remove_window()`
       （window.rs:2972）；close 拦截：旧版 close=退出无拦截需求，默认行为即可；
       `App::on_window_closed` 仅为关闭后通知
-- [x] frameless 拖拽：**两条互补路径**（均经源码核实）——
+- [x] frameless 拖拽：**仅 Windows Drag hitbox**（X11/Wayland 不可用）——
       · Windows：`Div::window_control_area(WindowControlArea::Drag)` → WM_NCHITTEST 映射 HTCAPTION
         （gpui-pre-windows events.rs:991，需 `is_movable:true` 默认成立），OS 原生拖动；
-        但 X11 后端 `on_hit_test_window_control` 是空实现（x11/window.rs:1770）→ Linux/WSLg 无效
-      · X11/Wayland：`Window::start_window_move()`（window.rs:3629 → x11 _NET_WM_MOVERESIZE /
-        wayland toplevel._move），但 Windows no-op（platform.rs:1472）
-      ✅ 已同时挂载两者：根容器 Drag hitbox + `on_mouse_down(Left)` 调 start_window_move，
-      触发时机对齐旧版 App.vue mousedown+左键语义；交互元素自带 hitbox 天然排除拖拽
+        交互元素自带 hitbox 天然排除拖拽
+      · X11/Wayland：Drag area 无效（x11/window.rs:1770 空实现）；
+        `start_window_move()` 虽有效但会 ungrab_pointer + _NET_WM_MOVERESIZE，
+        吞掉后续 mouseup → 按钮/滑块 click/drag 全部失效（即使加 default_prevented()
+        守卫也无法覆盖 Slider/Switch —— 它们不调 prevent_default）。
+        Linux/WSLg 开发环境用 WM 自带方式移动窗口（Alt+drag / Super+drag）
 - [x] `set_window_title` ✓ `Window::set_window_title(&str)`（window.rs:3670）—— 已实现：
       render() 每次同步 `timer.window_title()`（F12，含单测）
 - [x] 周期 tick ✓ 已落地：`cx.spawn` + `background_executor().timer(1s)` 循环，Task drop 即取消
