@@ -5,3 +5,8 @@ edition = "2024"
 
 [dependencies]
 gpui-kit = "0.13.0"
+# 配置持久化 (F7): TOML + 平台目录解析; serde_json 仅用于一次性迁移旧 settings.json.
+toml = "1.2"
+directories = "6.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

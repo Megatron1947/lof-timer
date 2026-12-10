@@ -76,10 +76,11 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - [x] **P0/M** 双层环形进度条自定义元素：内圈粗(当前阶段)+外圈细(总循环)，中心嵌套内容。
       已按 coding guides "Custom elements" 实现 (`radial_progress.rs`, 复用 gpui-base Arc/ArcData+canvas);
       接入真实进度, 暂停时按 `previousStatus` 计算分母（§5）（F4）
-- [ ] **P0/E** 配置持久化：`toml + directories` crate → `%APPDATA%\cn.m19.lof-timer\config.toml`
-      （选型理由见 §4；备选 JSON=零迁移成本，不选 SQLite/YAML）；沿用旧字段名与取值范围/默认值（F7），
-      `#[serde(default)]` + 校验纯函数便于单测；落盘走「同目录临时文件 + rename」原子写。
-      一次性迁移：无 config.toml 且存在旧 `settings.json`(key=`config`) 时读取并转写新格式（可选加分项）
+- [x] **P0/E** 配置持久化 —— `src/config.rs` (8 单测): toml + serde, 宽松提取校验纯函数
+      (`from_toml_value`/`from_legacy_json`, 非正整数回退默认), 「临时文件+rename」原子写,
+      一次性迁移旧 settings.json 已实现; AppView::new 启动加载并初始化滑块/主题/开关/计时器.
+      ⚠️ 路径差异说明: Windows 下直接拼 `%APPDATA%\cn.m19.lof-timer` (directories crate 的
+      ProjectDirs 会多一层 `<org>\<app>\config`, 与旧版路径不符), 非 Windows 平台用 directories
 - [ ] **P0/M** 设置面板：3× Slider + Select(主题) + Switch×2(自启动/提示音) + 恢复默认按钮 + 版本号；
       滑块改动 ~500ms 防抖落盘，开关类立即落盘（F6）。组件全有现成的（`slider/select/switch/button`），
       注意 stateful 组件要持有 `Entity<State>`

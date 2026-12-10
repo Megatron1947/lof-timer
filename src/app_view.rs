@@ -10,6 +10,7 @@
 //! tick 用 `cx.spawn` + `background_executor().timer(1s)` 循环实现 (async.md "Periodic Tasks"),
 //! Task 句柄存于视图 —— drop 即自动取消 (暂停/重置/结束时置 None).
 
+use crate::config;
 use crate::radial_progress::RadialProgress;
 use crate::timer::{TimerEvent, TimerState};
 use gpui_kit::assets::IconName;
@@ -22,6 +23,9 @@ use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement as _,
     Render, Styled as _, Subscription, Task, Window, div, px,
 };
+
+/// gpui-kit 可用主题列表 (P3 任务扩展为动态生成; F8: 不 1:1 复刻 DaisyUI 35 主题).
+const THEME_OPTIONS: &[&str] = &["light", "dark"];
 
 /// 主视图 (S1–S6: 静态骨架 + 设置面板滑块, S7: 主题下拉, S8: 开关与底部).
 pub struct AppView {
@@ -46,32 +50,53 @@ pub struct AppView {
 }
 
 impl AppView {
-    /// S6: 创建三个 SliderState (取值范围/步进/默认值沿用旧版 F7):
-    /// 专注 5–60 step5 默认 25; 休息 5–25 step5 默认 5; 循环 1–10 默认 4.
-    /// S7: 创建主题 SelectState (静态主题列表 Vec<&'static str>, 默认选中 light),
+    /// S6: 创建三个 SliderState (取值范围/步进沿用旧版 F7):
+    /// 专注 5–60 step5; 休息 5–25 step5; 循环 1–10 —— 初始值从加载的配置读取.
+    /// S7: 创建主题 SelectState (THEME_OPTIONS), 选中项从配置读取,
     /// 并订阅 SelectEvent::Confirm, 收到确认时经 Theme::change 切换主题.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // F7: 启动加载配置 (缺失/损坏 → 默认值); 滑块/开关/计时器均以加载值初始化.
+        // 落盘触发 (滑块防抖/开关立即) 属「设置面板联动」任务.
+        let config = config::config_file_path()
+            .map(|path| config::load(&path))
+            .unwrap_or_default();
+
         let focus_minutes = cx.new(|_| {
             SliderState::new()
                 .min(5.)
                 .max(60.)
                 .step(5.)
-                .default_value(25.)
+                .default_value(config.focus_time() as f32)
         });
         let break_minutes = cx.new(|_| {
             SliderState::new()
                 .min(5.)
                 .max(25.)
                 .step(5.)
-                .default_value(5.)
+                .default_value(config.break_time() as f32)
         });
-        let total_cycles = cx.new(|_cx| SliderState::new().min(1.).max(10.).default_value(4.));
+        let total_cycles = cx.new(|_cx| {
+            SliderState::new()
+                .min(1.)
+                .max(10.)
+                .default_value(config.total_cycles() as f32)
+        });
 
-        // S7: 主题下拉 —— 静态主题列表 (Vec<&'static str>), 默认选中 light (index 0).
+        // S7: 主题下拉 —— THEME_OPTIONS 列表; F7: 选中项从配置读取 (不在列表内则回退 light).
         // 实体创建走 cx.new (闭包内 cx 为 &mut Context<SelectState>), window 由本函数参数捕获传入
         // (对齐 gpui-kit open_window 内部 base::Root::new 的创建模式).
-        let theme_select = cx
-            .new(|cx| SelectState::new(vec!["light", "dark"], Some(IndexPath::new(0)), window, cx));
+        let theme_index = THEME_OPTIONS
+            .iter()
+            .position(|t| *t == config.theme())
+            .unwrap_or(0);
+        let theme_select = cx.new(|cx| {
+            SelectState::new(
+                THEME_OPTIONS.to_vec(),
+                Some(IndexPath::new(theme_index)),
+                window,
+                cx,
+            )
+        });
         // S7: 订阅 SelectEvent::Confirm —— 确认时经 Theme::change 切换主题并刷新窗口.
         // window 已被上面的闭包 move, 故改用不带 window 的 cx.subscribe;
         // 回调签名: (&mut Self, Entity<Emitter>, &Evt, &mut Context<Self>), 主题切换不需要 window.
@@ -99,14 +124,18 @@ impl AppView {
             total_cycles,
             theme_select,
             _theme_subscription,
-            // S8: 开关默认值 —— 自启动关闭, 提示音开启 (沿用旧版 F7 默认).
-            autostart: false,
-            sound: true,
+            // S8/F7: 开关初始值从配置读取 (默认: 自启动关/提示音开).
+            autostart: config.auto_start(),
+            sound: config.sound(),
             // S8: 设置面板默认收起, 点击「设置」按钮再打开.
             settings_open: false,
-            // 计时状态机以滑块默认值初始化 (25/5/4, F7);
+            // 计时状态机以配置值初始化 (F7);
             // 滑块→计时器的联动属「设置面板联动」任务, 届时补 apply_config + clamp.
-            timer: TimerState::new(25, 5, 4),
+            timer: TimerState::new(
+                config.focus_time(),
+                config.break_time(),
+                config.total_cycles(),
+            ),
             _tick_task: None,
         }
     }
