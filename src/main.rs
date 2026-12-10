@@ -2,6 +2,7 @@
 mod app_view;
 mod config;
 pub mod radial_progress;
+pub mod themes;
 pub mod timer;
 #[cfg(windows)]
 mod win32;
@@ -35,6 +36,9 @@ impl AssetSource for AppAssets {
 fn main() {
     application().with_assets(AppAssets).run(|cx| {
         init(cx);
+        // P3/F8: 注册内置主题 (gpui-kit 仓库 themes/ 目录 36 套, Apache-2.0),
+        // 须在 AppView::new 构建主题下拉之前完成.
+        themes::register(cx);
 
         // 窗口尺寸: 旧版 Tauri 写死 380x680, 但在小屏 / 高 DPI (Windows 缩放) 下会超出可视区.
         // 改为按「主显示器可见区域」动态计算 —— 取宽度的 ~45%、高度的 ~62%, 并分别封顶在

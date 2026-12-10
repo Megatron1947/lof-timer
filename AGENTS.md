@@ -124,11 +124,15 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 ### P3 · 主题与打磨
 
 - [x] **P3/E~M** 主题系统：**直接采用 gpui-kit 自带的成套主题方案** —— ✅ 完成：下拉选项由
-      `ThemeRegistry::global(cx).sorted_themes()` 动态生成（默认注册 Default Light/Default Dark，
-      F8: 不复刻 DaisyUI 35 主题）；切换经 `Theme::update` + `apply_config`（一步装填 slot/颜色/
-      字体/radius/mode，edit() 收尾自动 sync_base+refresh_windows）；启动应用持久化主题；
-      旧配置 light/dark 经 `legacy_theme_alias` 纯函数迁移（2 新单测），未知名回退默认；
-      选择即切换 + 立即落盘保持旧交互（F8）
+      `ThemeRegistry::global(cx).sorted_themes()` 动态生成；切换经 `Theme::update` + `apply_config`
+      （一步装填 slot/颜色/字体/radius/mode，edit() 收尾自动 sync_base+refresh_windows）；
+      启动应用持久化主题；旧配置 light/dark 经 `legacy_theme_alias` 纯函数迁移（2 新单测），
+      未知名回退默认；选择即切换 + 立即落盘保持旧交互（F8）。
+      **主题清单**：crates.io crate 仅内嵌 Default Light/Dark；官网文档所述 20+ 主题在 GitHub
+      仓库 `themes/` 目录（不随 crate 发布）。已复制上游 21 个 JSON（共 36 套，Apache-2.0，
+      commit 38686fc）至 `assets/themes/`（含 LICENSE + README 出处说明），经 `src/themes.rs`
+      `include_str!` 编译期嵌入 + 启动时 `load_themes_from_str` 注册（重名跳过；1 新单测校验
+      JSON 完整性），下拉动态列出全部 38 项
 - [x] **P3/E** 配置加载骨架屏 —— ✅ 完成：配置加载异步化（旧版 Tauri IPC 语义对齐）：
       `cx.spawn` + `background_executor().spawn(config::load)` 后台读盘不阻塞首帧，
       `.detach()` 一次性任务；完成后经 `update_window` 借出窗口调 `finish_init`
