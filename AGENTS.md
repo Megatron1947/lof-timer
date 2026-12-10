@@ -123,8 +123,12 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ### P3 · 主题与打磨
 
-- [ ] **P3/E~M** 主题系统：**直接采用 gpui-kit 自带的成套主题方案**（`cx.theme()` tokens + `Theme::change`/命名主题），
-      **不 1:1 复刻 DaisyUI 的 35 个主题**（F8）；默认 light；主题下拉列出 gpui-kit 可用主题并动态生成，保持旧交互（选择即切换 + 持久化）
+- [x] **P3/E~M** 主题系统：**直接采用 gpui-kit 自带的成套主题方案** —— ✅ 完成：下拉选项由
+      `ThemeRegistry::global(cx).sorted_themes()` 动态生成（默认注册 Default Light/Default Dark，
+      F8: 不复刻 DaisyUI 35 主题）；切换经 `Theme::update` + `apply_config`（一步装填 slot/颜色/
+      字体/radius/mode，edit() 收尾自动 sync_base+refresh_windows）；启动应用持久化主题；
+      旧配置 light/dark 经 `legacy_theme_alias` 纯函数迁移（2 新单测），未知名回退默认；
+      选择即切换 + 立即落盘保持旧交互（F8）
 - [ ] **P3/E** 配置加载骨架屏（`gpui_kit::component::skeleton`）（F19）
 - [x] **P3/E** 快进按钮（提前实现以便验证通知链路）：`cfg!(debug_assertions)` + 运行中才渲染
       (对齐旧版 v-if), `TimerState::fast_forward` 剩余置 1s; P2 悬停顶栏完成后移入顶栏（F18）
@@ -264,8 +268,11 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - [x] `set_window_title` ✓ `Window::set_window_title(&str)`（window.rs:3670）—— 已实现：
       render() 每次同步 `timer.window_title()`（F12，含单测）
 - [x] 周期 tick ✓ 已落地：`cx.spawn` + `background_executor().timer(1s)` 循环，Task drop 即取消
-- [ ] gpui-kit 自带主题/模式清单（供下拉列表）、`Theme::change`/命名主题切换 API —— P3 任务时核实
-      （Theme::change(ThemeMode, Option<Entity<Theme>>, cx) 已在 S7/P0 联动中使用 ✓，完整主题清单待查）
+- [x] gpui-kit 自带主题/模式清单、`Theme::change`/命名主题切换 API —— ✅ 已核实（gpui-component-0.13.0
+      源码）：默认注册表仅 "Default Light"/"Default Dark"（theme/default-theme.json，shadcn 风格），
+      `ThemeRegistry::global(cx).themes()/sorted_themes()` 枚举、`load_themes_from_str(json)` 可扩展；
+      命名主题切换 = `Theme::update(cx, |t| t.apply_config(&config))`（schema.rs:1087，一步装填 +
+      切 mode；mod.rs edit() 收尾 sync_base+refresh_windows）——已实现于 app_view.rs `apply_named_theme`
 - [x] `ProgressCircle` 双环：未采用 —— 已按 coding guides "Custom elements" 自实现
       `radial_progress.rs`（Arc/ArcData + canvas），嵌套 child 即双层环
 

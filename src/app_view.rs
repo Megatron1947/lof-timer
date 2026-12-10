@@ -2,7 +2,8 @@
 //!
 //! S1–S6 阶段目标: 「状态文字 / 环形进度 / 按钮」三区块垂直居中 + 设置面板右侧覆盖抽屉
 //! (对齐旧版 DaisyUI drawer-end). S6 起滑块为真实 stateful 组件, 拖动即时更新当前值展示;
-//! S7 起主题下拉接入 Select, 静态选中 light/dark, 确认时经 Theme::change 切换主题;
+//! S7 起主题下拉接入 Select; P3 起选项由 ThemeRegistry 动态生成,
+//! 确认时经 Theme::apply_config 一步装填命名主题 (gpui-component theme/schema.rs:1087);
 //! S8 起设置面板补全 2× Switch (自启动/提示音) + 恢复默认按钮 + 版本号;
 //! 落盘持久化属于「配置持久化」任务, 此处不处理.
 //!
@@ -29,15 +30,61 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeMode, WindowExt};
+use gpui_kit::component::{
+    ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeRegistry, WindowExt,
+};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement,
-    ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, Window, div, px,
+    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Subscription, Task,
+    Window, div, px,
 };
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
-/// gpui-kit 可用主题列表 (P3 任务扩展为动态生成; F8: 不 1:1 复刻 DaisyUI 35 主题).
-const THEME_OPTIONS: &[&str] = &["light", "dark"];
+/// P3/F8: 主题选项由 ThemeRegistry 动态生成 (gpui-kit 自带成套主题, 默认注册
+/// Default Light / Default Dark; F8: 不 1:1 复刻 DaisyUI 35 主题).
+/// sorted_themes() 排序: is_default 优先 → light 先 dark 后 → 名称字典序 (registry.rs:140).
+fn theme_options(cx: &App) -> Vec<SharedString> {
+    ThemeRegistry::global(cx)
+        .sorted_themes()
+        .iter()
+        .map(|t| t.name.clone())
+        .collect()
+}
+
+/// P3/F8: 旧版 (main 分支) 配置主题名迁移映射 —— 旧 schema 存 DaisyUI 风格小写名,
+/// 其中 light/dark 对应 gpui-kit 默认主题名; 其余旧值返回 None → 回退默认主题.
+fn legacy_theme_alias(name: &str) -> Option<&'static str> {
+    match name {
+        "light" => Some("Default Light"),
+        "dark" => Some("Default Dark"),
+        _ => None,
+    }
+}
+
+/// P3/F8: 按名称切换主题 —— 先精确匹配注册表, 未命中再走旧名别名;
+/// Theme::update + apply_config 一步装填 (slot/颜色/字体/radius/mode),
+/// edit() 收尾自动 sync_base + refresh_windows (gpui-component theme/mod.rs:318).
+/// 返回是否命中 (未命中保持当前主题, 调用方自行兜底).
+fn apply_named_theme(name: &str, cx: &mut App) -> bool {
+    let registry = ThemeRegistry::global(cx);
+    let config = registry
+        .themes()
+        .get(name)
+        .or_else(|| legacy_theme_alias(name).and_then(|alias| registry.themes().get(alias)))
+        .cloned();
+    let Some(config) = config else {
+        return false;
+    };
+    Theme::update(cx, |theme| theme.apply_config(&config));
+    true
+}
+
+/// P3/F8: 在选项列表中定位主题名 (精确 → 旧名别名), 未找到返回 None.
+fn find_theme_index(names: &[SharedString], name: &str) -> Option<usize> {
+    names.iter().position(|n| n.as_ref() == name).or_else(|| {
+        legacy_theme_alias(name).and_then(|alias| names.iter().position(|n| n.as_ref() == alias))
+    })
+}
 
 /// 主视图 (S1–S6: 静态骨架 + 设置面板滑块, S7: 主题下拉, S8: 开关与底部).
 pub struct AppView {
@@ -45,8 +92,8 @@ pub struct AppView {
     focus_minutes: Entity<SliderState>,
     break_minutes: Entity<SliderState>,
     total_cycles: Entity<SliderState>,
-    /// S7: 主题下拉的 SelectState —— 静态主题列表 (Vec<&'static str>), 默认选中 light.
-    theme_select: Entity<SelectState<Vec<&'static str>>>,
+    /// S7/P3: 主题下拉的 SelectState —— 选项由 ThemeRegistry 动态生成 (Vec<SharedString>).
+    theme_select: Entity<SelectState<Vec<SharedString>>>,
     /// S7: 主题下拉订阅句柄 —— 保存于视图, 收到 SelectEvent::Confirm 时经 Theme::change 切换主题.
     _theme_subscription: Subscription,
     /// S8: 自启动开关 (受控 Switch 的 checked 来源) —— 静态阶段默认关闭, 落盘属后续配置任务.
@@ -160,29 +207,24 @@ impl AppView {
                 .default_value(config.total_cycles() as f32)
         });
 
-        // S7: 主题下拉 —— THEME_OPTIONS 列表; F7: 选中项从配置读取 (不在列表内则回退 light).
+        // S7/P3: 主题下拉 —— 选项由 ThemeRegistry 动态生成; F7: 选中项从配置读取
+        // (旧名 light/dark 经别名迁移, 不在列表内则回退首项 = Default Light).
         // 实体创建走 cx.new (闭包内 cx 为 &mut Context<SelectState>), window 由本函数参数捕获传入
         // (对齐 gpui-kit open_window 内部 base::Root::new 的创建模式).
-        let theme_index = THEME_OPTIONS
-            .iter()
-            .position(|t| *t == config.theme())
-            .unwrap_or(0);
-        let theme_select = cx.new(|cx| {
-            SelectState::new(
-                THEME_OPTIONS.to_vec(),
-                Some(IndexPath::new(theme_index)),
-                window,
-                cx,
-            )
-        });
+        let theme_names = theme_options(cx);
+        let theme_index = find_theme_index(&theme_names, config.theme()).unwrap_or(0);
+        let theme_select = cx
+            .new(|cx| SelectState::new(theme_names, Some(IndexPath::new(theme_index)), window, cx));
+        // P3/F8: 启动应用持久化主题 (旧名经别名迁移; 未命中保持默认 Light).
+        apply_named_theme(config.theme(), cx);
         // S7/F8: 订阅 SelectEvent::Confirm —— 确认时持久化主题选择并立即切换 (旧版 setTheme 语义).
         // window 已被上面的闭包 move, 故改用不带 window 的 cx.subscribe;
         // 回调签名: (&mut Self, Entity<Emitter>, &Evt, &mut Context<Self>), 主题切换不需要 window.
         let _theme_subscription = cx.subscribe(
             &theme_select,
             |this: &mut Self,
-             _: Entity<SelectState<Vec<&'static str>>>,
-             _: &SelectEvent<Vec<&'static str>>,
+             _: Entity<SelectState<Vec<SharedString>>>,
+             _: &SelectEvent<Vec<SharedString>>,
              cx| {
                 // 以选中值为准 (而非当前主题推断), 持久化后立即切换.
                 let selected = this
@@ -191,14 +233,9 @@ impl AppView {
                     .selected_value()
                     .cloned()
                     .unwrap_or_default();
-                this.config = this.config.with_theme(selected);
+                this.config = this.config.with_theme(selected.to_string());
                 this.persist(); // F7: 主题选择立即落盘.
-                let mode = if selected == "dark" {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                };
-                Theme::change(mode, None, cx);
+                apply_named_theme(&selected, cx);
                 cx.notify();
             },
         );
@@ -308,12 +345,14 @@ impl AppView {
             s.set_value(defaults.total_cycles() as f32, window, cx)
         });
 
-        // 主题回 light (若 set_selected_index 不触发 Confirm 则此处显式切换, 幂等).
-        let theme_index = THEME_OPTIONS.iter().position(|t| *t == defaults.theme());
+        // 主题回默认 (defaults.theme()="light" → 别名迁移 Default Light;
+        // set_selected_index 不触发 Confirm, 故显式应用, 幂等).
+        let names = theme_options(cx);
+        let theme_index = find_theme_index(&names, defaults.theme());
         self.theme_select.update(cx, |s, cx| {
             s.set_selected_index(theme_index.map(IndexPath::new), window, cx);
         });
-        Theme::change(ThemeMode::Light, None, cx);
+        apply_named_theme(defaults.theme(), cx);
 
         // 开关回默认.
         self.autostart = defaults.auto_start();
@@ -441,6 +480,7 @@ impl Render for AppView {
             .selected_value()
             .cloned()
             .unwrap_or_default();
+        let theme_name = theme_value.as_ref();
 
         // S8: 开关当前值 (受控 Switch 的 checked 来源, 拷贝后立即结束对 self 的借用).
         let autostart = self.autostart;
@@ -653,7 +693,7 @@ impl Render for AppView {
         if !compact && settings_open {
             root = root.child(settings_panel(
                 theme,
-                theme_value,
+                theme_name,
                 theme_select,
                 switch_row("autostart", "自动启动", autostart, on_autostart_change),
                 switch_row("sound", "提示音", sound, on_sound_change),
@@ -897,8 +937,8 @@ struct SliderSpec<'a> {
 /// 布局对齐旧版 Settings.vue 抽屉 (bg-base-200, 宽度见调用方).
 fn settings_panel(
     theme: &Theme,
-    theme_value: &'static str,
-    theme_select: &Entity<SelectState<Vec<&'static str>>>,
+    theme_name: &str,
+    theme_select: &Entity<SelectState<Vec<SharedString>>>,
     autostart_row: impl IntoElement,
     sound_row: impl IntoElement,
     restore_button: impl IntoElement,
@@ -908,9 +948,9 @@ fn settings_panel(
     let focus_row = slider_row(rows[0].label, rows[0].value, rows[0].state);
     let break_row = slider_row(rows[1].label, rows[1].value, rows[1].state);
     let cycles_row = slider_row(rows[2].label, rows[2].value, rows[2].state);
-    // S7: 主题行 —— label「主题」+ Select, 静态选中 theme_value.
+    // S7/P3: 主题行 —— label「主题」+ Select, 选中 theme_name.
     // theme_select 由调用方传入 (视图持有 Entity).
-    let theme_row = theme_select_row(theme_value, theme_select);
+    let theme_row = theme_select_row(theme_name, theme_select);
 
     div()
         .absolute()
@@ -987,12 +1027,12 @@ fn slider_row(label: &'static str, value: u32, state: &Entity<SliderState>) -> i
         .child(Slider::new(state).accessibility_label(label.to_string()))
 }
 
-/// S7: 主题行 —— label「主题」+ Select (静态选中 theme_value).
+/// S7/P3: 主题行 —— label「主题」+ Select (选中 theme_name).
 /// 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
 /// theme_select 由调用方传入 (视图持有 Entity, 此处只读取引用).
 fn theme_select_row(
-    theme_value: &'static str,
-    theme_select: &Entity<SelectState<Vec<&'static str>>>,
+    theme_name: &str,
+    theme_select: &Entity<SelectState<Vec<SharedString>>>,
 ) -> impl IntoElement {
     div()
         .mb(px(16.))
@@ -1014,10 +1054,10 @@ fn theme_select_row(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(theme_value.to_string()),
+                        .child(theme_name.to_string()),
                 ),
         )
-        // S7: 主题 Select —— 静态选中 theme_value, 确认时经 Theme::change 切换主题.
+        // S7/P3: 主题 Select —— 确认时经 apply_named_theme 切换命名主题.
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
         .child(Select::new(theme_select).accessibility_label("主题"))
 }
@@ -1045,4 +1085,35 @@ fn switch_row(
                 .on_change(on_change)
                 .accessibility_label(label),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_theme_index, legacy_theme_alias};
+    use gpui_kit::SharedString;
+
+    /// P3/F8: 旧版主题名迁移映射 —— 仅 light/dark 有对应默认主题.
+    #[test]
+    fn legacy_alias_maps_light_and_dark() {
+        assert_eq!(legacy_theme_alias("light"), Some("Default Light"));
+        assert_eq!(legacy_theme_alias("dark"), Some("Default Dark"));
+        // 其余旧 DaisyUI 主题名 (cupcake/synthwave…) 无映射 → 回退默认.
+        assert_eq!(legacy_theme_alias("cupcake"), None);
+        assert_eq!(legacy_theme_alias(""), None);
+    }
+
+    /// P3/F8: 选项列表定位 —— 精确匹配优先, 旧名走别名, 未找到返回 None.
+    #[test]
+    fn find_theme_index_exact_then_alias() {
+        let names = vec![
+            SharedString::from("Default Light"),
+            SharedString::from("Default Dark"),
+        ];
+        assert_eq!(find_theme_index(&names, "Default Dark"), Some(1));
+        // 旧配置值经别名命中.
+        assert_eq!(find_theme_index(&names, "light"), Some(0));
+        assert_eq!(find_theme_index(&names, "dark"), Some(1));
+        // 未知主题名 → None (调用方回退首项).
+        assert_eq!(find_theme_index(&names, "cupcake"), None);
+    }
 }
