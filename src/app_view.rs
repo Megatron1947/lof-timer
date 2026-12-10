@@ -20,6 +20,8 @@ use crate::config::{self, AppConfig};
 use crate::radial_progress::RadialProgress;
 use crate::timer::{TimerEvent, TimerState};
 use gpui_kit::assets::IconName;
+// F10: Div 的 .id()/.on_hover() 属于 InteractiveElement / StatefulInteractiveElement
+// trait (核实 div.rs:802/1352/4219), 需将 trait 带入作用域才能调用.
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -30,6 +32,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
 };
+use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
 /// gpui-kit 可用主题列表 (P3 任务扩展为动态生成; F8: 不 1:1 复刻 DaisyUI 35 主题).
 const THEME_OPTIONS: &[&str] = &["light", "dark"];
@@ -65,6 +68,9 @@ pub struct AppView {
     /// P1/E: 窗口句柄 —— tick 任务无 &mut Window, 经 AppContext::update_window
     /// 借出窗口后调 WindowExt::push_notification (应用内通知兑底).
     window_handle: AnyWindowHandle,
+    /// F10/P2: 悬停顶栏可见态 —— 默认隐藏, 鼠标移入顶部热区淡入;
+    /// v1.0.1 修复沿用旧版策略: 最小化/关闭前先置 false, 防恢复后 hover 残留.
+    navbar_hovered: bool,
 }
 
 /// 滑块对应的配置字段 (F6: 专注/休息/循环).
@@ -221,6 +227,7 @@ impl AppView {
             _save_task: None,
             _slider_subscriptions,
             window_handle: window.window_handle(),
+            navbar_hovered: false,
         }
     }
 
@@ -591,6 +598,78 @@ impl Render for AppView {
                 ],
             ));
         }
+
+        // F10/P2: 悬停顶栏 —— 顶部 64px 热区 (对齐旧版 Navbar h-16), 默认透明,
+        // 鼠标移入淡入; 含 最小化/关闭 (切换模式按钮随 F9 精简模式一并加入).
+        // on_hover 核实: div.rs:698 StatefulInteractiveElement::on_hover(&bool, ...);
+        // 旧版 transition-opacity 300ms 动画 GPUI 无 CSS transition, 降级为瞬时切换 (§5 差异记录位).
+        let navbar_opacity = if self.navbar_hovered { 1.0 } else { 0.0 };
+        let on_minimize_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                // v1.0.1 bugfix (沿用旧版 Navbar.vue): 最小化前先重置 hover 态,
+                // 防止恢复后顶栏残留可见.
+                this.navbar_hovered = false;
+                window.minimize_window();
+                cx.notify();
+            },
+        );
+        let on_close_click = cx.listener(
+            |this: &mut Self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                // 旧版 close = 退出应用 (无托盘最小化逻辑); 关闭最后窗口 → 应用退出.
+                this.navbar_hovered = false;
+                window.remove_window();
+                let _ = cx;
+            },
+        );
+        // 注: on_hover 仅 StatefulInteractiveElement 提供 (impl 对 Stateful<E>, div.rs:4219),
+        // 需先经 InteractiveElement::id() (div.rs:802) 将 Div 转为 Stateful<Div>.
+        let hover_strip = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(64.))
+            .id("navbar-hover-strip")
+            .on_hover(cx.listener(
+                |this: &mut Self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>| {
+                    if this.navbar_hovered != *hovered {
+                        this.navbar_hovered = *hovered;
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(12.))
+                    .pt(px(8.))
+                    .opacity(navbar_opacity)
+                    // F3/F10: 最小化 —— ghost 圆形图标按钮 + tooltip (对齐旧版).
+                    .child(
+                        Button::new("minimize")
+                            .ghost()
+                            .icon(IconName::Minus)
+                            .tooltip("最小化")
+                            .with_size(px(36.))
+                            .rounded(px(9999.))
+                            .on_click(on_minimize_click),
+                    )
+                    // F10: 关闭.
+                    .child(
+                        Button::new("close-window")
+                            .ghost()
+                            .icon(IconName::X)
+                            .tooltip("关闭")
+                            .with_size(px(36.))
+                            .rounded(px(9999.))
+                            .on_click(on_close_click),
+                    ),
+            );
+        root = root.child(hover_strip);
         root
     }
 }
