@@ -243,6 +243,18 @@ impl TimerState {
         )
     }
 
+    /// 动态窗口标题规则 (§5/F12, 逐字对齐旧版 windowTitle computed):
+    /// PAUSED→「暂停」; FOCUSING→「专注中 MM:SS」; BREAKING→「休息中 MM:SS」;
+    /// 其他 (Ready/Finished)→「lof-timer」.
+    pub fn window_title(&self) -> String {
+        match self.status {
+            TimerStatus::Paused => "暂停".to_string(),
+            TimerStatus::Focusing => format!("专注中 {}", self.formatted_time()),
+            TimerStatus::Breaking => format!("休息中 {}", self.formatted_time()),
+            _ => "lof-timer".to_string(),
+        }
+    }
+
     /// 当前阶段进度百分比 0–100 (内圈粗环, F4).
     /// 暂停时按 previous_status 取分母 (§5); remaining<=0 时为 0 (对齐旧版 progress computed).
     pub fn phase_progress(&self) -> f32 {
@@ -489,6 +501,34 @@ mod tests {
         let mut t = TimerState::new(25, 5, 4);
         assert!(!t.apply_config(30, 10, 2));
         assert_eq!(t.status(), TimerStatus::Ready);
+    }
+
+    #[test]
+    fn window_title_follows_status_rules() {
+        // §5/F12: 标题规则逐字对齐旧版.
+        let mut t = TimerState::new(25, 5, 4);
+        assert_eq!(t.window_title(), "lof-timer"); // Ready
+
+        t.start();
+        advance(&mut t, 10);
+        assert_eq!(t.window_title(), "专注中 24:50");
+
+        t.pause();
+        assert_eq!(t.window_title(), "暂停");
+        t.start(); // PAUSED 时 start = 恢复 previous_status (F1)
+        assert_eq!(t.window_title(), "专注中 24:50");
+
+        t.fast_forward(); // 剩余置 1s, 快速切入休息阶段
+        advance(&mut t, 2);
+        assert_eq!(t.status(), TimerStatus::Breaking);
+        assert_eq!(t.window_title(), "休息中 05:00");
+
+        // Finished → 默认标题.
+        let mut t2 = TimerState::new(1, 1, 1);
+        t2.start();
+        advance(&mut t2, 122);
+        assert_eq!(t2.status(), TimerStatus::Finished);
+        assert_eq!(t2.window_title(), "lof-timer");
     }
 
     #[test]

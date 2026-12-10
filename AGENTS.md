@@ -221,15 +221,30 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ## 7. API 核实清单（实现前必须经 docs.rs 官方文档 + 本地 crate 源码交叉确认，禁止猜测）
 
-- [ ] `WindowOptions`：无边框(decorations)、透明(transparency)在 Windows 的支持字段
-- [ ] 运行时改窗口尺寸（精简模式切换）、`set_always_on_top`、隐藏任务栏(skip taskbar)
-- [ ] 最小化 / 还原 / 关闭动作；应用如何拦截 close 事件
-- [ ] frameless 窗口的拖拽机制（drag region / start dragging）
-- [ ] `set_window_title`（动态标题）
-- [ ] 周期 tick 的推荐模式：coding guides "Async work and side effects"（`cx.spawn` vs
-      `background_spawn`、1s 定时唤醒的正确写法）
-- [ ] gpui-kit 自带主题/模式清单（供下拉列表）、`Theme::change`/命名主题切换 API（直接复用其主题，无需自建色板）
-- [ ] `ProgressCircle` API：能否双环嵌套、颜色/粗细定制
+> ✅ 2025 已完成一轮源码核实（gpui-kit 0.13.0 默认栈 = gpui-pre → Windows 实现为
+> `gpui-pre-windows-0.3.16`，以下结论均出自本地 crate 源码，非猜测）：
+
+- [x] `WindowOptions`：透明 ✓ `window_background: WindowBackgroundAppearance`
+      （Opaque/Transparent/Blurred/Mica；Windows 下 Transparent → DWM composition attribute 2，
+      gpui-pre-windows window.rs:936）；无边框：`titlebar: Option<TitlebarOptions>`（`appears_transparent`
+      隐藏系统标题栏，mac+Win）；`window_decorations`(Server/Client) 是 Linux 语义，Windows 不适用
+- [x] 运行时改尺寸 ✓ `Window::resize(Size<Pixels>)`（window.rs:3515 → platform resize）；
+      **置顶/隐藏任务栏 ✗ GPUI 无此 API** —— 需走 HWND + Win32：`HasWindowHandle::window_handle()`
+      在 Windows 返回真实 HWND（gpui-pre-windows window.rs:607），可配 `windows` crate 调
+      SetWindowPos(HWND_TOPMOST) / 任务栏隐藏技巧；开发环境 WSL2/Linux 无法实机验证，需降级记录
+- [x] 最小化 ✓ `Window::minimize_window()`（window.rs:7610）；关闭 ✓ `Window::remove_window()`
+      （window.rs:2972）；close 拦截：旧版 close=退出无拦截需求，默认行为即可；
+      `App::on_window_closed` 仅为关闭后通知
+- [x] frameless 拖拽：**`start_window_move` 在 Windows 是 no-op**（gpui-pre-windows 未实现，
+      走 platform.rs:1472 默认空实现）—— 需 HWND + `PostMessage(WM_NCLBUTTONDOWN, HTCAPTION)`；
+      HWND 获取同上（HasWindowHandle）；拖拽排除交互元素在应用层 on_mouse_down 判定
+- [x] `set_window_title` ✓ `Window::set_window_title(&str)`（window.rs:3670）—— 已实现：
+      render() 每次同步 `timer.window_title()`（F12，含单测）
+- [x] 周期 tick ✓ 已落地：`cx.spawn` + `background_executor().timer(1s)` 循环，Task drop 即取消
+- [ ] gpui-kit 自带主题/模式清单（供下拉列表）、`Theme::change`/命名主题切换 API —— P3 任务时核实
+      （Theme::change(ThemeMode, Option<Entity<Theme>>, cx) 已在 S7/P0 联动中使用 ✓，完整主题清单待查）
+- [x] `ProgressCircle` 双环：未采用 —— 已按 coding guides "Custom elements" 自实现
+      `radial_progress.rs`（Arc/ArcData + canvas），嵌套 child 即双层环
 
 ---
 

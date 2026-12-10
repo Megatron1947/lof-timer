@@ -359,7 +359,11 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // F12/P2: 动态窗口标题 (§5 规则) —— 每次渲染同步 (tick/交互均经 notify
+        // 触发重渲); SetWindowText 同值开销可忽略, 无需缓存去重.
+        window.set_window_title(&self.timer.window_title());
+
         // 先取出滑块当前值 (不可变读, 立即结束), 再借用主题构建元素;
         // 设置面板/滑块的辅助函数已不再需要 cx, 无借用冲突.
         let focus_value = self.focus_minutes.read(cx).value().end() as u32;
