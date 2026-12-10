@@ -596,13 +596,15 @@ impl Render for AppView {
         // 两分支同为 Div 类型, if/else 直接赋值.
         let compact = self.compact;
         let mut root = if compact {
+            // F11/P2: 紧凑模式根容器不画背景 —— 窗口 Transparent (main.rs) 透出桌面,
+            // 对齐旧版 compact 时 backgroundColor:transparent 的「桌面小组件」观感;
+            // 完整模式仍画主题色, 视觉不变.
             div()
                 .relative()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme.background)
                 .text_color(theme.foreground)
                 // 紧凑模式: 52/18px —— 内容块 ~90px, 仍小于窗口内容区高度 (~100px),
                 // 保证 flex 居中生效不被溢出裁剪 (§5 差异说明: 旧版 text-8xl 在

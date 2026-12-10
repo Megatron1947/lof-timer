@@ -54,6 +54,11 @@ fn main() {
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(width, height), cx)),
+            // F11/P2: 透明背景窗口 (对齐旧版 Tauri transparent:true) —— Windows 走 DWM
+            // composition attribute (gpui-pre-windows window.rs:936), X11 走 renderer
+            // update_transparency (gpui-pre-linux x11/window.rs:301), 均已源码核实.
+            // 完整模式根容器仍画不透明主题色, 仅紧凑模式透出桌面 (对齐旧版行为).
+            window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
 
