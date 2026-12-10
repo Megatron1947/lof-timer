@@ -32,10 +32,12 @@ fn main() {
         };
 
         // open_window 闭包签名: (window, cx) —— 传入 window 供 AppView::new 构造 SelectState.
-        open_window(options, cx, |window, cx| {
+        // 0.13.0 起 open_window 异步开窗并返回 Task<Result<...>>; 无需结果时 detach_and_log_err
+        // (注意: 丢弃未完成的 Task 会取消开窗请求, 必须显式 detach).
+        let task = open_window(options, cx, |window, cx| {
             cx.new(|_cx| app_view::AppView::new(window, _cx))
-        })
-        .expect("打开主窗口失败");
+        });
+        task.detach_and_log_err(cx);
     });
 }
 
