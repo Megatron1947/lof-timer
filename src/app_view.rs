@@ -566,12 +566,20 @@ impl Render for AppView {
         // F16: 应用内通知定位修正 —— gpui-component 默认边距按「有系统标题栏」
         // 设计 (top = TITLE_BAR_HEIGHT(34px) + 16px, notification.rs:569),
         // 且默认宽 382px 超出本窗口宽度导致左侧溢出裁切;
-        // 本应用无边框无标题栏 → top 改 16px, 宽度收窄到窗口内.
+        // 本应用无边框无标题栏 → top 改 16px.
+        // 精简模式 (280x135) 另适配: 通知收窄到 248px + 居中放置,
+        // 避免右上角锚定后左侧溢出且尽量不遮挡倒计时主体.
         // NotificationSettings 在 ThemeTokens 上为 #[serde(skip)] (mod.rs:220),
         // 不受主题 JSON 覆盖影响, 每次渲染幂等赋值安全.
+        let compact = self.compact;
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.notification.margins.top = px(16.);
-            theme.notification.width = px(348.);
+            theme.notification.width = if compact { px(248.) } else { px(348.) };
+            theme.notification.placement = if compact {
+                gpui_kit::Anchor::TopCenter
+            } else {
+                gpui_kit::Anchor::TopRight
+            };
         });
 
         // F19/P3: 配置未加载完成 → 骨架屏占位 (旧版 v-if="!initialized" + DaisyUI skeleton):
