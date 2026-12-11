@@ -59,7 +59,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 ### P0 · 核心计时闭环（MVP，可独立运行）
 
-- [ ] **P0/M** 界面骨架（静态先行，逐个子任务提交验证）：先不考虑组件间互动，一个个摆上界面；
+- [x] **P0/M** 界面骨架（静态先行，逐个子任务提交验证）：先不考虑组件间互动，一个个摆上界面；
       全部确认符合预期后，再逐项接入状态与事件实现动态（F3/F4/F6 的外壳先行）。子任务顺序：
   - [x] **S1/E** 整体布局容器：垂直居中三区块（状态文字区 / 环形进度区 / 按钮区）+ 设置面板占位，用占位文案验证布局；窗口尺寸沿用旧版 380×680（`WindowBounds::centered`），设置面板为右侧覆盖抽屉
   - [x] **S2/E** 状态文字：「就绪」大字，置于环形上方
@@ -164,10 +164,13 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 > pnpm-lock / vite / tsconfig / prettier 配置、`public/`(audio README → `assets/audio/README.md`)、`src-tauri/`
 > (icons → `assets/icons/`，含 2048px 源图)、`.run/`、旧 ci.yml)；保留：`assets/`、`screenshots/`、CHANGELOG、LICENSE。
 
-- [ ] **P4/M** CI/Release 新建（旧 ci.yml 已随前端移除，历史可见 git）：cargo fmt/clippy(-D warnings) + cargo test +
+- [x] **P4/M** CI/Release 新建（旧 ci.yml 已随前端移除，历史可见 git）：cargo fmt/clippy(-D warnings) + cargo test +
       Windows 构建；NSIS 安装包或裸 exe（可先裸 exe）；tag `v*` 触发发布沿用旧习惯；
       应用标识沿用 `cn.m19.lof-timer`，保证与旧版本的自启项/数据目录兼容
-- [ ] **P4/E** 更新 README（技术栈/目录结构/开发命令，当前仍为旧栈描述）与 CHANGELOG
+      —— ✅ `.github/workflows/ci.yml`: push/PR 跑 fmt+clippy(-D warnings)+test (Linux)
+      → Windows release 构建上传裸 exe artifact; tag `v*` 追加 NSIS 安装包构建并发布
+      GitHub Release (版本取自 tag, /DAPP_VERSION 注入); CI 已验证全绿 (run #19)
+- [x] **P4/E** 更新 README（技术栈/目录结构/开发命令，当前仍为旧栈描述）与 CHANGELOG
 - [ ] **P4/E** 提示音播放（最低优先级，最后处理）：`rodio` crate 适配器，按设置门控；需补齐 3 个 mp3 资源（F17），
       选音标准见 `assets/audio/README.md`（1–3s、音量适中）；发布前验证文件存在与播放成功/失败路径
 
