@@ -44,3 +44,8 @@ panic = "abort"
 [build-dependencies]
 # Windows 资源嵌入: 图标 + manifest (GUI 子系统标记, DPI 感知).
 winres = "0.1"
+
+# cargo 1.100+ 新 lint: winres/directories 仅特定 target 使用, Linux 下误报 unused.
+# 该 lint 由 cargo 发出 (非 rustc), 无法经 -A/--config 抑制, 只能在 manifest 声明.
+[lints.cargo]
+unused_dependencies = "allow"
