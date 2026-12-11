@@ -106,12 +106,10 @@ fn main() {
             })
             .detach();
 
-            // P2-20 系统托盘: 图标复用应用图标, tooltip "lof-timer",
-            // 右键菜单「退出」+ 双击还原窗口 (回调经 WH_GETMESSAGE hook 分发).
+            // P2-20 系统托盘: 专用隐藏窗口 + 独立线程消息循环,
+            // tooltip "lof-timer", 右键菜单「退出」+ 双击还原 gpui 主窗口.
             #[cfg(windows)]
-            if let Some(hwnd) = win32::hwnd_of(window) {
-                win32::tray::install(hwnd);
-            }
+            win32::tray::install();
 
             view
         });

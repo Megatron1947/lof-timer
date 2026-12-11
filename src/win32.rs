@@ -216,10 +216,6 @@ pub fn install_copydata_receiver() {
                     return LRESULT(1); // 吞掉消息, 不再派发.
                 }
             }
-            // P2-20 托盘: 回调消息 (双击还原 / 右键菜单).
-            if super::tray::handle_tray_message(msg) {
-                return LRESULT(1);
-            }
         }
         // CallNextHookEx: chain=NULL (线程级 hook).
         unsafe {
@@ -249,35 +245,103 @@ fn activate_self_window() {
 }
 
 /// P2-20 系统托盘 (Windows): Shell_NotifyIcon + 右键菜单「退出」+ 双击还原.
+///
+/// 架构: 专用隐藏消息窗口 + 独立线程消息循环.
+/// - Shell_NotifyIconW 回调消息 (WM_USER+n) PostMessage 到隐藏窗口;
+/// - TrackPopupMenu 的 WM_COMMAND 也派发到该窗口队列;
+/// - 独立线程跑标准 GetMessage/Translate/Dispatch 循环, WndProc 处理两类消息.
+/// 不依赖 WH_GETMESSAGE hook (gpui 主线程消息泵路径不可控, hook 拦截不到托盘回调).
 pub mod tray {
-    use windows::Win32::Foundation::{HWND, POINT, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::UI::Shell::{
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_STRING, MSG,
-        TPM_RIGHTBUTTON, TrackPopupMenu, WM_COMMAND, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_USER,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+        DispatchMessageW, GetMessageW, GetCursorPos, HMENU, MF_STRING, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassExW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu,
+        TranslateMessage, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+        WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_POPUP,
     };
 
-    /// 托盘图标 ID (同一窗口多图标时区分用).
+    /// 托盘图标 ID.
     const TRAY_ID: u32 = 1;
     /// 「退出」菜单项命令 ID.
     const MENU_EXIT: usize = 1001;
     /// tooltip 文案 (对齐旧版 Tauri tray tooltip).
     const TOOLTIP: &str = "lof-timer";
+    /// PCWSTR 包装 (UTF-16 NUL 结尾, 由 &str 转换).
+    fn class_name_pcwstr() -> windows::core::PCWSTR {
+        let h = windows::core::HSTRING::from("lof-timer-tray-msg");
+        // HSTRING Deref<[u16]>, from_wide 写入时已在末尾补 NUL.
+        windows::core::PCWSTR::from_raw(h.as_ptr())
+    }
+
+    /// PCWSTR 包装 (空窗口标题).
+    fn null_pcwstr() -> windows::core::PCWSTR {
+        windows::core::PCWSTR(std::ptr::null())
+    }
 
     thread_local! {
-        /// 托盘回调消息 ID (WM_USER + n, 进程内唯一即可).
+        /// 托盘回调消息 ID (WM_USER + n).
         static TRAY_CALLBACK_MSG: u32 = WM_USER + 100;
-        /// 托盘宿主窗口 HWND (Shell_NotifyIconW 要求有效窗口接收回调).
+        /// 隐藏消息窗口 HWND.
         static TRAY_HWND: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
     }
 
-    /// 安装系统托盘图标. `hwnd` 为 gpui 主窗口 HWND (回调消息宿主).
-    /// 图标复用应用图标 (LoadIconW IDI_APPLICATION 兜底; 后续可换自定义 .ico).
-    pub fn install(hwnd: HWND) {
+    /// 安装系统托盘图标 (在独立线程调用, 内部启动消息循环).
+    pub fn install() {
+        std::thread::Builder::new()
+            .name("lof-tray".into())
+            .spawn(|| unsafe { tray_thread_main() })
+            .expect("spawn tray thread");
+    }
+
+    /// 托盘线程主函数: 注册窗口类 → 创建隐藏窗口 → Shell_NotifyIcon → 消息循环.
+    unsafe fn tray_thread_main() {
+        // 1. 注册窗口类 (WndProc 处理托盘回调 + 菜单命令).
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(tray_wnd_proc),
+            hInstance: windows::Win32::Foundation::HINSTANCE(
+                windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
+                    .map(|h| h.0 as *mut core::ffi::c_void)
+                    .unwrap_or(std::ptr::null_mut()),
+            ),
+            lpszClassName: class_name_pcwstr(),
+            ..Default::default()
+        };
+        let class_atom = RegisterClassExW(&wc);
+        if class_atom == 0 {
+            eprintln!("[lof-timer] 托盘窗口类注册失败");
+            return;
+        }
+
+        // 2. 创建隐藏消息窗口 (WS_POPUP + SW_HIDE, 不可见).
+        let hwnd = CreateWindowExW(
+            windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
+            class_name_pcwstr(),
+            null_pcwstr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(wc.hInstance),
+            None,
+        );
+        let hwnd = match hwnd {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("[lof-timer] 托盘隐藏窗口创建失败: {e}");
+                return;
+            }
+        };
         TRAY_HWND.with(|h| h.set(Some(hwnd)));
 
+        // 3. 添加托盘图标.
         let tip: [u16; 128] = {
             let mut buf = [0u16; 128];
             for (i, c) in TOOLTIP.encode_utf16().take(127).enumerate() {
@@ -285,74 +349,76 @@ pub mod tray {
             }
             buf
         };
-
         let nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
             uID: TRAY_ID,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: TRAY_CALLBACK_MSG.with(|m| *m),
-            hIcon: unsafe { load_app_icon() },
+            hIcon: load_app_icon(),
             szTip: tip,
             ..Default::default()
         };
-
-        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
-        if !ok.as_bool() {
+        if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
             eprintln!("[lof-timer] Shell_NotifyIconW(NIM_ADD) 失败");
+            return;
         }
-    }
 
-    /// 移除托盘图标 (进程退出前调用).
-    pub fn uninstall() {
-        let hwnd = TRAY_HWND.with(|h| h.get());
-        if let Some(hwnd) = hwnd {
-            let nid = NOTIFYICONDATAW {
-                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: hwnd,
-                uID: TRAY_ID,
-                ..Default::default()
-            };
+        // 4. 标准消息循环 (GetMessage/Translate/Dispatch).
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             unsafe {
-                let _ = Shell_NotifyIconW(windows::Win32::UI::Shell::NIM_DELETE, &nid);
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
+        }
+
+        // 5. 循环结束 (WM_QUIT): 清理托盘图标 + 销毁窗口.
+        remove_tray_icon(hwnd);
+        let _ = DestroyWindow(hwnd);
+    }
+
+    /// WndProc: 处理托盘回调消息 + 菜单命令 + 销毁.
+    unsafe extern "system" fn tray_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows::Win32::Foundation::LRESULT {
+        let callback = TRAY_CALLBACK_MSG.with(|m| *m);
+        match msg {
+            m if m == callback => {
+                // lParam 低位为鼠标事件.
+                let event = (lparam.0 & 0xFFFF) as u32;
+                match event {
+                    WM_LBUTTONDBLCLK => restore_main_window(),
+                    WM_RBUTTONUP | WM_CONTEXTMENU => show_context_menu(hwnd),
+                    _ => {}
+                }
+                windows::Win32::Foundation::LRESULT(0)
+            }
+            WM_COMMAND => {
+                let id = (wparam.0 & 0xFFFF) as usize;
+                if id == MENU_EXIT {
+                    PostQuitMessage(0);
+                }
+                windows::Win32::Foundation::LRESULT(0)
+            }
+            WM_DESTROY => {
+                remove_tray_icon(hwnd);
+                windows::Win32::Foundation::LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }
 
-    /// 处理托盘回调消息 (在 WH_GETMESSAGE hook 中调用).
-    /// 返回 true 表示已消费该消息.
-    pub fn handle_tray_message(msg: &MSG) -> bool {
-        let expected = TRAY_CALLBACK_MSG.with(|m| *m);
-        if msg.message != expected {
-            return false;
-        }
-        // lParam 低位为鼠标事件 (WM_LBUTTONUP / WM_LBUTTONDBLCLK / WM_CONTEXTMENU).
-        let event = (msg.lParam.0 & 0xFFFF) as u32;
-        match event {
-            WM_LBUTTONDBLCLK => {
-                // 双击托盘图标: 还原 + 显示 + 聚焦窗口.
-                restore_main_window();
-                true
-            }
-            WM_CONTEXTMENU | WM_RBUTTONUP_EVENT => {
-                // 右键: 弹出菜单 (退出).
-                show_context_menu(msg);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// 右键事件常量 (WM_RBUTTONUP = 516, windows crate 未导出则本地定义).
-    const WM_RBUTTONUP_EVENT: u32 = 516;
-
-    /// 加载应用图标作为托盘图标.
+    /// 加载应用图标 (IDI_APPLICATION 兜底; 后续可嵌入自定义 .ico).
     fn load_app_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
         use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
         unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
     }
 
-    /// 还原并聚焦主窗口 (双击托盘 / 菜单触发).
+    /// 还原并聚焦 gpui 主窗口 (双击托盘触发).
     fn restore_main_window() {
         use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
         let hwnd = TRAY_HWND.with(|h| h.get());
@@ -364,8 +430,8 @@ pub mod tray {
         }
     }
 
-    /// 在光标位置弹出托盘右键菜单 (含「退出」), 同步等待用户选择.
-    fn show_context_menu(_msg: &MSG) {
+    /// 在光标位置弹出托盘右键菜单 (含「退出」).
+    fn show_context_menu(hwnd: HWND) {
         unsafe {
             let mut pt = POINT::default();
             if GetCursorPos(&mut pt).is_err() {
@@ -375,58 +441,32 @@ pub mod tray {
                 Ok(m) => m,
                 Err(_) => return,
             };
-            // 「退出」菜单项 (简体中文).
             let label = windows::core::HSTRING::from("退出");
             if AppendMenuW(menu, MF_STRING, MENU_EXIT, &label).is_err() {
                 let _ = DestroyMenu(menu);
                 return;
             }
             // 前台窗口需先激活, 否则菜单点击外部不消失 (Win32 经典坑).
-            let hwnd = TRAY_HWND.with(|h| h.get()).unwrap_or_default();
-            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+            let _ = SetForegroundWindow(hwnd);
 
             let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
-            // 通知系统菜单已关闭 (配合 SetForegroundWindow 保证点击外部自动收起).
-            #[allow(unused_must_use)]
-            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                Some(hwnd),
-                windows::Win32::UI::WindowsAndMessaging::WM_NULL,
-                WPARAM(0),
-                windows::Win32::Foundation::LPARAM(0),
-            );
+            // 通知系统菜单关闭状态已结束.
+            let _ = PostMessageW(Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_NULL, WPARAM(0), LPARAM(0));
 
-            // TrackPopupMenu 不返回选择结果 —— 手动消息循环等待 WM_COMMAND.
-            let mut msg = MSG::default();
-            loop {
-                let ret = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetMessageW(
-                        &mut msg,
-                        None,
-                        WM_COMMAND,
-                        0,
-                    )
-                };
-                match ret.as_bool() {
-                    true => break, // 收到 WM_COMMAND (或 WM_QUIT).
-                    false => break, // WM_QUIT / 错误.
-                }
-            }
             let _ = DestroyMenu(menu);
-
-            // wParam 低位为菜单项 ID.
-            let id = (msg.wParam.0 & 0xFFFF) as usize;
-            if id == MENU_EXIT {
-                tray_exit();
-            }
         }
     }
 
-    /// 退出应用: 移除托盘图标后终止进程.
-    fn tray_exit() {
-        uninstall();
-        // 优雅退出: PostQuitMessage 让 gpui 事件循环结束.
+    /// 移除托盘图标.
+    fn remove_tray_icon(hwnd: HWND) {
+        let nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: TRAY_ID,
+            ..Default::default()
+        };
         unsafe {
-            windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
+            let _ = Shell_NotifyIconW(windows::Win32::UI::Shell::NIM_DELETE, &nid);
         }
     }
 }
