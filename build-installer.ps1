@@ -13,7 +13,9 @@ param(
     [switch]$Nsis,
     [switch]$Msi,
     [string]$NsisDir = $env:NSISDIR,
-    [string]$WixDir  = $env:WIX
+    [string]$WixDir  = $env:WIX,
+    # 安装包版本号 (写入 NSIS DisplayVersion); 缺省取 Cargo.toml version.
+    [string]$AppVersion
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +28,14 @@ cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 $Exe = Join-Path $Root "target\release\lof-timer.exe"
 
+# ---- 1.5 版本号: 缺省从 Cargo.toml 读取 (CI 传 tag 版本覆盖) ----
+if (-not $AppVersion) {
+    $CargoToml = Get-Content (Join-Path $Root "Cargo.toml") -Raw
+    if ($CargoToml -match '(?m)^version\s*=\s*"([^"]+)"') { $AppVersion = $Matches[1] }
+    else { throw "cannot read version from Cargo.toml" }
+}
+Write-Host "== App version: $AppVersion ==" -ForegroundColor Cyan
+
 # ---- 2. NSIS ----
 if ($Nsis) {
     Write-Host "== NSIS installer ==" -ForegroundColor Cyan
@@ -35,7 +45,7 @@ if ($Nsis) {
         }
     }
     if (-not $NsisDir) { throw "makensis not found; set -NsisDir or NSISDIR" }
-    & (Join-Path $NsisDir "Bin\makensis.exe") (Join-Path $Root "installer\lof-timer.nsi")
+    & (Join-Path $NsisDir "Bin\makensis.exe") "/DAPP_VERSION=$AppVersion" (Join-Path $Root "installer\lof-timer.nsi")
     if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 }
 
@@ -50,7 +60,8 @@ if ($Msi) {
     if (-not $WixDir) { throw "WiX not found; set -WixDir or WIX" }
 
     # cargo-wix 生成/更新 wix\main.wxs + 编译 wixobj (跳过重复 cargo build)
-    cargo wix --bin-path $WixDir --no-build
+    # --version 覆盖 MSI ProductVersion (缺省取 Cargo.toml, CI 传 tag 版本)
+    cargo wix --bin-path $WixDir --no-build --version $AppVersion
     if ($LASTEXITCODE -ne 0) { throw "cargo wix failed" }
 
     # light.exe 手动链接: WixUIExtension + MSZIP high 压缩

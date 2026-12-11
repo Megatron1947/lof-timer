@@ -1,0 +1,123 @@
+# lof-timer CI (P4/M)
+# - push / PR: fmt + clippy(-D warnings) + test + Windows release 构建 (裸 exe, 上传 artifact)
+# - tag v*:    上述检查 + NSIS 安装包构建 → GitHub Release
+#
+# 说明:
+#   - 仅发布 Windows 版本 (对齐旧版习惯), runner 用 windows-latest.
+#   - clippy/test 在 Linux runner 跑 (快且便宜); Windows 专属代码 (win32.rs)
+#     经 cfg(windows) 门控, Linux 下不参与编译 —— 故 Windows 构建步骤兼作
+#     win32 模块的编译验证.
+#   - NSIS: windows-latest 预装 NSIS 3.x (C:\Program Files (x86)\NSIS),
+#     但默认不含 SimpChinese.nlf, 需从 nsis.github.io 下载语言包补齐.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt + clippy + test (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ clang libfontconfig-dev libwayland-dev \
+            libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libssl-dev libzstd-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      # winres 仅 Windows target 使用 (build.rs), Linux 下 cargo 误报 unused;
+      # 该警告由 cargo 发出而非 rustc lint, 无法经 -A 抑制 ——
+      # 故 clippy 用 -D warnings 提升 rustc/clippy 警告为错误,
+      # winres 的 cargo 级 warning 不在此列 (不影响退出码).
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --quiet
+
+  windows-build:
+    name: Windows release build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo build (release)
+        run: cargo build --release
+
+      - name: Upload bare exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lof-timer-windows-x64
+          path: target/release/lof-timer.exe
+
+  release:
+    name: NSIS installer + GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, windows-build]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version from tag
+        id: ver
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo build (release)
+        run: cargo build --release
+
+      - name: Install NSIS language pack (SimpChinese)
+        shell: pwsh
+        run: |
+          $nsis = "C:\Program Files (x86)\NSIS"
+          if (-not (Test-Path "$nsis\Bin\makensis.exe")) { throw "NSIS not found on runner" }
+          # SimpChinese.nlf 不在默认安装内, 从官方源补齐
+          $langDir = "$nsis\Contrib\Language files"
+          New-Item -ItemType Directory -Force -Path $langDir | Out-Null
+          Invoke-WebRequest "https://nsis.github.io/files/Languagefiles/SimpChinese.nlf" `
+            -OutFile "$langDir\SimpChinese.nlf"
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\NSIS\Bin\makensis.exe" `
+            "/DAPP_VERSION=${{ steps.ver.outputs.version }}" `
+            "installer\lof-timer.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/release/lof-timer.exe
+            target/release/lof-timer-installer.exe
+          generate_release_notes: true

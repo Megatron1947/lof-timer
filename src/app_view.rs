@@ -333,7 +333,11 @@ impl AppView {
         #[cfg(windows)]
         {
             let sys = win32::autostart::is_auto_started();
-            self.autostart = if config.auto_start() != sys { sys } else { config.auto_start() };
+            self.autostart = if config.auto_start() != sys {
+                sys
+            } else {
+                config.auto_start()
+            };
         }
         #[cfg(not(windows))]
         {
@@ -1293,14 +1297,12 @@ fn switch_row(
         // on_click 因此覆盖整行. 用 flex-row 包裹使主轴尺寸收缩为内容宽度
         // (仅轨道 ~36px), 空白区落在无交互的包裹层上, 由外层 occlude() 兜底.
         .child(
-            div()
-                .flex()
-                .child(
-                    Switch::new(id)
-                        .checked(checked)
-                        .on_change(on_change)
-                        .accessibility_label(label),
-                ),
+            div().flex().child(
+                Switch::new(id)
+                    .checked(checked)
+                    .on_change(on_change)
+                    .accessibility_label(label),
+            ),
         )
 }
 

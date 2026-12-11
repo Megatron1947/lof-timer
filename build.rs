@@ -8,7 +8,7 @@ fn main() {
         // (默认开启) 已通过 embed-resource 嵌入完整 manifest
         // (asInvoker + PerMonitorV2 DPI + SegmentHeap),
         // 再嵌一份会导致 MSVC 链接报 CVT1100 资源重复 / LNK1123。
-        
+
         if let Err(e) = res.compile() {
             eprintln!("cargo:warning=Failed to compile Windows resources: {}", e);
         }

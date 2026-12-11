@@ -93,8 +93,9 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       失败静默降级仅日志 (对齐旧版 catch)
 - [ ] **P1/H** Windows 系统级 Toast 通知：调研外部 crate / `windows` API；注意旧实现有权限请求流程，
       原生方案语义不同，允许降级为「应用内通知 + 提示音」并在 UI 上说明（F16）
-- [ ] **P1/E~M** 开机自启：Windows Run 注册表读写（`winreg` 或 `autostart` crate），启动时读回真实状态；
-      run key 名称沿用旧值以便覆盖升级旧版本（F15）
+- [x] **P1/E~M** 开机自启 —— ✅ `src/win32.rs` `win32::autostart`：HKCU Run 注册表读写
+      （`windows` crate Win32_System_Registry，无额外依赖），run key 沿用旧值；启动时以系统
+      实际状态为准读回（配置值仅兜底），恢复默认设置同步取消注册表自启（F15）
 
 ### P2 · 窗口与外壳行为
 
@@ -121,11 +122,18 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - [x] **P2/E~M** 悬停顶栏：默认透明、移入淡入，含 模式切换 / 最小化 / 关闭；修复「恢复后 hover 残留」
       —— ✅ 完成：hover 残留修复沿用旧版策略（最小化/关闭前先重置 hover 态，无需窗口激活事件）；
       淡入动画降级为瞬时切换（见 §5 差异说明）（F10）
-- [ ] **P2/M** 最小化 / 还原 / 关闭窗口动作与 close 事件处理（需核实 GPUI API，§7）
-- [ ] **P2/H** 系统托盘：`tray-icon` crate + 独立消息循环线程；图标、菜单[退出]、左键双击→
-      还原+显示+聚焦（F13）。图标复用 `assets/icons/`（icon.ico / png 系列）
-- [ ] **P2/E~M** 单例模式：Windows 命名互斥量保证单实例；「二次启动聚焦已有窗口」需跨进程 IPC
-      （命名管道），可拆为两步：先做锁，再做激活（F14）
+- [x] **P2/M** 最小化 / 还原 / 关闭窗口动作 —— ✅ `Window::minimize_window()` /
+      `Window::remove_window()`（§7 已核实），悬停顶栏按钮接入；close=退出无拦截需求，
+      默认行为即可
+- [x] **P2/H** 系统托盘 —— ✅ `src/win32.rs` `win32::tray`：Shell_NotifyIconW + 专用隐藏消息窗口
+      + 独立线程消息循环（未用 tray-icon crate）；tooltip "lof-timer"、右键菜单[退出]、
+      左键双击→SW_RESTORE+SetForegroundWindow（F13）。图标复用 `assets/icons/`。
+      ⏳ Windows 实机待回归
+- [x] **P2/E~M** 单例模式 —— ✅ `src/win32.rs` `win32::single_instance`：CreateMutexW
+      （`Global\lof-timer-single-instance`）+ WM_COPYDATA（magic 'LTMR'）跨进程激活；
+      接收端经 SetWindowsHookExW(WH_GETMESSAGE) 在消息泵层拦截（gpui 事件循环无
+      WM_COPYDATA 分发），ShowWindow(SW_RESTORE)+SetForegroundWindow；二次启动定位失败时
+      静默退出无副作用（F14）
 - [x] **P2/E** 动态窗口标题（规则见 §5），API 需核实（§7）—— ✅ `TimerState::window_title` +
       render() 每次同步 `set_window_title`，含单测（F12）
 

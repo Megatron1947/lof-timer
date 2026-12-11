@@ -1,20 +1,24 @@
 # <img src="assets/icons/icon.png" width="32" height="32" alt="lof-timer"> lof-timer
 
-一个基于 Tauri 开发的番茄时钟小工具, 帮助你保持专注, 提高工作效率. (暂时只提供 Windows 版本)
+一个基于 Rust + [gpui-kit](https://gpui-kit.com/) 开发的番茄时钟小工具，帮助你保持专注、提高工作效率。（暂时只提供 Windows 版本）
+
+> v2.0 起前端从 Vue 3 + Tauri WebView 全面重写为纯原生 Rust（GPUI），无 JS / 无 WebView。
+> 旧实现保留在 `main` 分支作为功能基线参考。
 
 ## 功能特点
 
-- ⏰ 灵活的时间设置: 支持自定义工作时间和休息时间
-- 🔄 循环模式: 可设置工作+休息的循环次数
-- 📊 直观的进度展示: 环形进度条显示当前状态和进度
-- 💾 配置持久化: 使用 Tauri Plugin Store 实现配置自动保存
-- 🔔 完成提醒: 集成 Tauri 通知功能, 倒计时结束时发送系统通知
-- 🎨 主题切换: 支持多种内置主题, 满足不同使用场景
-- 📱 精简模式: 可切换精简界面, 减少视觉干扰
-- 🚀 自动启动: 支持开机自启动
-- 📝 窗口标题: 动态显示当前状态和剩余时间
-- 🎨 现代化界面: 无边框透明窗口设计, 美观简洁
-- 🖥️ 平台支持: 基于 Tauri 2.x, 暂时只提供 Windows 版本
+- ⏰ 灵活的时间设置：专注 5–60 分钟、休息 5–25 分钟、循环 1–10 次，滑块调节
+- 🔄 循环模式：专注 ⇄ 休息自动切换，休息结束累计循环计数
+- 📊 双层环形进度条：内圈粗 = 当前阶段进度，外圈细 = 循环总进度，中心显示 MM:SS 与 x/y
+- 💾 配置持久化：TOML 格式存于 `%APPDATA%\cn.m19.lof-timer\config.toml`，滑块改动 ~500ms 防抖落盘；首次启动自动迁移旧版 settings.json
+- 🔔 完成提醒：阶段切换 / 全部完成时弹出应用内通知（OS Toast 待补）
+- 🎨 主题切换：38 套内置主题（gpui-kit 默认 2 套 + 上游 DaisyUI 风格 36 套），选择即切换并落盘
+- 📱 精简模式：280×135 小窗常驻，置顶 + 隐藏任务栏，仅剩倒计时与悬停顶栏
+- 🚀 开机自启：HKCU Run 注册表开关，启动时以系统实际状态为准读回
+- 🖥️ 系统托盘：tooltip、右键菜单[退出]、左键双击还原并聚焦主窗口
+- 🔒 单实例：命名互斥量 + WM_COPYDATA，二次启动自动激活已有窗口
+- 📝 动态窗口标题：暂停 / 「专注中 MM:SS」/「休息中 MM:SS」/ lof-timer
+- 🎨 无边框透明窗口：点击非交互区域拖动（Windows），悬停顶栏默认隐藏、移入显示
 
 ## 应用预览
 
@@ -27,136 +31,107 @@
 ### 精简模式
 ![精简模式](screenshots/compact.png)
 
+> ⚠️ 截图来自旧版（Vue + Tauri）实现，新版 UI 布局对齐但视觉细节有差异。
+
 ## 技术栈
 
-- 前端: Vue 3 + TypeScript + Vite + Tailwind CSS + DaisyUI + Pinia
-- 后端: Rust + Tauri 2.x
-- 数据存储: Tauri Plugin Store (支持全平台)
-- 通知功能: Tauri Plugin Notification (支持全平台, Windows 仅对已安装应用有效)
-- 系统托盘: Tauri Tray Icon
-- 单例模式: Tauri Plugin Single Instance (支持全平台)
-- 自动启动: Tauri Plugin Autostart (支持全平台)
+- **UI**：[gpui-kit](https://gpui-kit.com/) 0.13（GPUI 桌面框架，纯 Rust，无 WebView / 无 JS）
+- **系统能力**：`windows` crate 直接调用 Win32 API（托盘 Shell_NotifyIcon、单实例 Mutex + WM_COPYDATA、自启注册表、置顶/隐藏任务栏），收敛在 `src/win32.rs` 适配层
+- **配置存储**：`toml` + serde → `%APPDATA%\cn.m19.lof-timer\config.toml`（原子写：临时文件 + rename）
+- **计时**：GPUI 异步任务定时唤醒（`cx.spawn` + `background_executor().timer(1s)`），纯逻辑状态机在 `src/timer.rs`（含单测）
+- **资源嵌入**：主题 JSON / 图标经 `include_str!` / winres 编译期嵌入，单 exe 无外部依赖
 
 ## 快速开始
 
 ### 前置要求
 
-- [Node.js](https://nodejs.org/) (v16+)
-- [Rust](https://www.rust-lang.org/) (stable)
-- [Tauri CLI](https://v2.tauri.app/zh-cn/start/prerequisites/)
-- [pnpm](https://pnpm.io/)
+- [Rust](https://www.rust-lang.org/)（stable，edition 2024）
+- Windows：MSVC 工具链（Visual Studio Build Tools）即可 `cargo run`
+- Linux / WSL2 开发环境：见 [`AGENTS.md`](AGENTS.md) §6 系统依赖清单（GUI 经 WSLg 显示）
 
 ### 安装与运行
 
-1. 克隆项目
+```bash
+git clone https://github.com/Megatron1947/lof-timer.git
+cd lof-timer
 
-    ```bash
-    git clone https://gitee.com/m19/lof-timer.git
-    cd lof-timer
-    ```
+# 开发模式运行
+cargo run
 
-2. 安装依赖
+# Release 构建 (产物: target/release/lof-timer.exe)
+cargo build --release
 
-    ```bash
-    pnpm install
-    ```
+# 测试 / 代码检查
+cargo test
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+```
 
-3. 开发模式运行
+### 安装包构建（Windows）
 
-    ```bash
-    # 只启动前端开发服务器
-    pnpm run dev
+仓库提供 NSIS 与 MSI（WiX）两套打包脚本：
 
-    # 启动前端+后端 (完整应用)
-    pnpm run tauri:dev
-    ```
+```powershell
+.\build-installer.ps1            # NSIS + MSI 两种安装包
+.\build-installer.ps1 -Nsis      # 仅 NSIS (产物: target\release\lof-timer-installer.exe)
+.\build-installer.ps1 -Msi       # 仅 MSI   (产物: target\wix\lof-timer.msi)
+```
 
-4. 构建生产版本
+依赖：NSIS 3.x（含 SimpChinese.nlf 语言包）、WiX 3.14；可用 `-NsisDir` / `-WixDir` 或环境变量 `NSISDIR` / `WIX` 指定路径。版本号缺省取 `Cargo.toml`，CI 中由 tag `v*` 注入。
 
-    ```bash
-    # 构建前端
-    pnpm run build
+## CI / 发布
 
-    # 构建 Windows 应用
-    pnpm run build:win
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml)：
 
-    # 跳过捆绑步骤 (仅生成可执行文件)
-    pnpm run build:no-bundle
-    ```
+- **push / PR**：fmt + clippy（`-D warnings`）+ test（Linux runner）→ Windows release 构建，裸 exe 上传为 artifact
+- **tag `v*`**：上述检查通过后构建 NSIS 安装包，连同裸 exe 一并发布到 GitHub Release
+
+应用标识沿用 `cn.m19.lof-timer`，与旧版（Tauri）的自启项 / `%APPDATA%` 数据目录兼容，可直接覆盖升级。
 
 ## 项目结构
 
 ```
 lof-timer/
-├── src/                      # 前端源码
-│   ├── components/           # Vue 组件
-│   │   ├── Buttons.vue       # 按钮组件
-│   │   ├── Countdown.vue     # 倒计时显示组件
-│   │   ├── Navbar.vue        # 导航栏组件
-│   │   ├── RadialProgress.vue # 环形进度条组件
-│   │   └── Settings.vue      # 设置面板组件
-│   ├── composables/          # 组合式函数
-│   │   └── useTimerLogic.ts # 计时器核心逻辑
-│   ├── services/             # 服务层
-│   │   ├── configService.ts  # 配置服务
-│   │   └── notificationService.ts # 通知服务
-│   ├── stores/               # Pinia 状态管理
-│   │   └── timerStore.ts     # 计时器状态
-│   ├── types/                # TypeScript 类型定义
-│   │   └── timer.ts          # 计时器器相关类型
-│   ├── App.vue               # 主应用组件
-│   ├── main.ts               # 应用入口
-│   └── style.css             # 全局样式
-├── src-tauri/               # Tauri 后端源码
-│   ├── icons/                # 应用图标
-│   ├── src/                  # Rust 源代码
-│   │   ├── main.rs           # Rust 入口
-│   │   └── lib.rs            # Rust 库
-│   └── tauri.conf.json       # Tauri 配置文件
-├── package.json              # 前端依赖配置
-├── Cargo.toml                # Rust 依赖配置
-└── tsconfig.json             # TypeScript 配置文件
+├── src/
+│   ├── main.rs            # 应用入口: 单实例检测 → gpui_kit::application → 窗口/托盘装配
+│   ├── app_view.rs        # 主视图: 布局/设置面板/悬停顶栏/通知/主题装填
+│   ├── timer.rs           # 计时状态机 (纯逻辑, 11+ 单测): 阶段切换/暂停恢复/clamp
+│   ├── config.rs          # 配置持久化: TOML 读写 + 宽松校验 + 旧 JSON 迁移 (8 单测)
+│   ├── radial_progress.rs # 双层环形进度条自定义元素 (Arc/ArcData + canvas)
+│   ├── themes.rs          # 36 套上游主题 JSON 编译期嵌入注册
+│   └── win32.rs           # Windows 适配层: 置顶/隐藏任务栏、单实例、托盘、自启
+├── assets/
+│   ├── icons/             # 应用图标 (icon.ico / png 系列 + 2048px 源图)
+│   ├── themes/            # 上游 gpui-kit 主题 JSON (Apache-2.0, 含 LICENSE)
+│   └── audio/             # ⚠️ 提示音资源待补 (选音标准见 README)
+├── installer/lof-timer.nsi  # NSIS 安装脚本
+├── wix/main.wxs             # MSI (WiX) 模板
+├── build-installer.ps1      # 安装包构建脚本
+└── .github/workflows/ci.yml # CI / Release 流水线
 ```
 
 ## 使用说明
 
-1. 设置时间: 点击右侧「设置」按钮, 通过滑块调整工作时间, 休息时间和循环次数
-2. 开始计时: 点击「开始」按钮启动番茄时钟, 进入专注模式
-3. 暂停/继续: 在计时过程中, 可随时暂停或继续当前计时
-4. 重置: 点击「重置」按钮重新开始新的番茄循环
-5. 查看进度: 环形进度条会实时显示当前阶段的进度和整体循环进度
-6. 状态指示: 界面顶部会显示当前状态 (就绪, 专注中, 休息中, 暂停, 结束)
-7. 主题切换: 在设置面板中选择喜欢的主题
-8. 精简模式: 在设置面板中开启精简模式, 减少界面元素
-9. 自动启动: 在设置面板中设置开机自启动
-10. 窗口标题: 应用窗口标题会动态显示当前状态和剩余时间
+1. **设置时间**：点击右侧「设置」按钮，通过滑块调整专注时间、休息时间和循环次数
+2. **开始计时**：点击「开始」按钮启动番茄时钟，进入专注模式
+3. **暂停/继续**：计时过程中可随时暂停或继续（恢复后回到原阶段）
+4. **重置**：点击「重置」按钮重新开始新的番茄循环
+5. **查看进度**：内圈粗环显示当前阶段进度，外圈细环显示整体循环进度
+6. **状态指示**：环形上方显示当前状态（就绪 / 专注中 / 休息中 / 暂停 / 结束）
+7. **主题切换**：设置面板下拉选择主题，即时生效并保存
+8. **精简模式**：悬停顶栏「切换模式」按钮进入 280×135 常驻小窗
+9. **开机自启**：设置面板开关控制（以系统注册表实际状态为准）
+10. **窗口标题**：动态显示当前状态和剩余时间
 
 ## 开发指南
 
-### 代码规范
-
-- 使用 TypeScript 编写前端代码
-- 使用 Rust 编写后端代码
-- 遵循 Vue 3 Composition API 风格
-- 使用 Pinia 进行状态管理
-- 使用 Tailwind CSS 进行样式管理
-- 使用 DaisyUI 组件库
-
-### 核心功能实现
-
-- 状态管理: 使用 Pinia 实现响应式状态管理, 包括计时器状态, 配置参数等
-- 配置持久化: 使用 Tauri Plugin Store 实现配置自动保存和加载
-- 倒计时逻辑: 基于 setInterval 实现精准的秒级倒计时
-- 状态切换: 自动处理专注和休息状态的切换, 支持循环计数
-- 进度展示: 使用 Tailwind CSS 实现环形进度条展示双层级进度
-- 主题切换: 集成 DaisyUI 主题系统, 支持多种内置主题
-- 通知功能: 集成 Tauri Plugin Notification, 实现系统通知
-- 窗口标题: 动态更新窗口标题, 显示当前状态和剩余时间
-- 单例模式: 使用 Tauri Plugin Single Instance 确保应用只运行一个实例
+- 开发规范、迁移 TODO、API 核实清单见 [`AGENTS.md`](AGENTS.md)
+- 代码风格：rustfmt + clippy `-D warnings`；中文注释沿用项目习惯
+- 测试策略：纯逻辑单测（状态机 / 配置校验 / 进度计算）+ `#[gpui_kit::test]` UI 集成测试
 
 ## 贡献
 
-欢迎提交 Issue 和 Pull Request 来帮助改进这个项目!
+欢迎提交 Issue 和 Pull Request 来帮助改进这个项目！
 
 ### 开发流程
 
@@ -168,16 +143,14 @@ lof-timer/
 
 ## 许可证
 
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE) 文件
+本项目采用 MIT 许可证 —— 详见 [LICENSE](LICENSE) 文件。
+内嵌主题资源来自 gpui-kit 上游仓库，采用 Apache-2.0（见 `assets/themes/LICENSE`）。
 
 ## 致谢
 
-- [Tauri](https://tauri.app/) - 跨平台桌面应用开发框架
-- [Vue 3](https://vuejs.org/) - 渐进式 JavaScript 框架
-- [Tailwind CSS](https://tailwindcss.com/) - 实用优先的 CSS 框架
-- [DaisyUI](https://daisyui.com/) - Tailwind CSS 组件库
-- [Pinia](https://pinia.vuejs.org/) - Vue 状态管理库
+- [gpui-kit](https://gpui-kit.com/) / [GPUI](https://github.com/zed-industries/zed) —— 原生 Rust UI 框架
+- [Tauri](https://tauri.app/)、[Vue 3](https://vuejs.org/)、[Tailwind CSS](https://tailwindcss.com/)、[DaisyUI](https://daisyui.com/)、[Pinia](https://pinia.vuejs.org/) —— v1.x（main 分支）技术栈
 
 ---
 
-享受专注的乐趣! 🎉
+享受专注的乐趣！🎉

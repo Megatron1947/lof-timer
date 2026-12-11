@@ -5,6 +5,34 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- **前端全面重写为纯原生 Rust**：移除 Vue / TypeScript / Vite / Tailwind / DaisyUI / Pinia 与 Tauri WebView，
+  改用 [gpui-kit](https://gpui-kit.com/)（GPUI）渲染，单 exe 无 JS、无外部依赖（旧实现保留在 `main` 分支）
+- 双层环形进度条自定义元素：内圈粗 = 当前阶段进度，外圈细 = 循环总进度
+- 计时状态机纯逻辑模块（`src/timer.rs`），GPUI 异步任务定时 tick，含完整单测
+- 配置持久化改为 TOML（`%APPDATA%\cn.m19.lof-timer\config.toml`，原子写），
+  首次启动自动迁移旧版 settings.json；滑块改动 ~500ms 防抖落盘
+- 主题扩展至 38 套：gpui-kit 默认 Light/Dark + 上游仓库 36 套 DaisyUI 风格主题（编译期嵌入）
+- Windows 系统托盘：tooltip、右键菜单[退出]、左键双击还原并聚焦主窗口
+- 单实例模式：命名互斥量 + WM_COPYDATA，二次启动自动激活已有窗口
+- 开机自启：HKCU Run 注册表读写（run key 沿用旧值），启动时以系统实际状态为准读回
+- 精简模式置顶 + 隐藏任务栏（WS_EX_TOOLWINDOW + TOPMOST，Windows-only）
+- CI/Release 流水线（GitHub Actions）：fmt/clippy/test + Windows release 构建；tag `v*` 触发 NSIS 安装包发布
+- 设置面板交互改进：点击侧边栏外区域 / ✕ 按钮 / Escape 均可关闭抽屉（旧版仅能再点「设置」收起）
+
+### 修复
+
+- 启动即紧凑模式时窗口尺寸未收缩（旧版 `watch(compact)` 非 immediate 的缺口）
+- 设置面板开关/滑块/主题行空白区点击误触控件、点击空白处误收抽屉
+
+### 已知差异 / 待补
+
+- 悬停顶栏淡入动画降级为瞬时切换（GPUI 无 CSS transition）
+- OS 级 Toast 通知暂以应用内通知兜底；提示音资源缺失（旧仓库即无 mp3，当前发布版实际无声），待补 rodio + 3 个音效
+
 ## [1.0.1] - 2026-03-02
 
 ### 修复
