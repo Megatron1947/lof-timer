@@ -563,6 +563,17 @@ impl Render for AppView {
         // 触发重渲); SetWindowText 同值开销可忽略, 无需缓存去重.
         window.set_window_title(&self.timer.window_title());
 
+        // F16: 应用内通知定位修正 —— gpui-component 默认边距按「有系统标题栏」
+        // 设计 (top = TITLE_BAR_HEIGHT(34px) + 16px, notification.rs:569),
+        // 且默认宽 382px 超出本窗口宽度导致左侧溢出裁切;
+        // 本应用无边框无标题栏 → top 改 16px, 宽度收窄到窗口内.
+        // NotificationSettings 在 ThemeTokens 上为 #[serde(skip)] (mod.rs:220),
+        // 不受主题 JSON 覆盖影响, 每次渲染幂等赋值安全.
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.notification.margins.top = px(16.);
+            theme.notification.width = px(348.);
+        });
+
         // F19/P3: 配置未加载完成 → 骨架屏占位 (旧版 v-if="!initialized" + DaisyUI skeleton):
         // 状态条 / 圆环 / 三按钮占位, 尺寸对应真实 UI (环外径 280px / 按钮 56px);
         // Skeleton 自带脉冲动画, 颜色取 cx.theme().skeleton (gpui-component skeleton.rs).
