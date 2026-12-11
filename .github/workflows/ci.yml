@@ -44,10 +44,7 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --all --check
 
-      # winres 仅 Windows target 使用 (build.rs), Linux 下 cargo 误报 unused;
-      # 该警告由 cargo 发出而非 rustc lint, 无法经 -A 抑制 ——
-      # 故 clippy 用 -D warnings 提升 rustc/clippy 警告为错误,
-      # winres 的 cargo 级 warning 不在此列 (不影响退出码).
+      # unused_dependencies 误报已在 Cargo.toml [lints.cargo] 声明 allow.
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
 
