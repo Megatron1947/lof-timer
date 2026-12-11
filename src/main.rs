@@ -82,6 +82,15 @@ fn main() {
             // F11/P2: 对齐旧版 Tauri decorations:false —— 不可调整大小 (去掉 WS_THICKFRAME
             // 边框); gpui-pre-windows Normal kind 本就无 WS_CAPTION, 默认即无边框.
             is_resizable: false,
+            // F11/P2: 隐藏系统标题栏. WindowOptions::default() 的 titlebar.appears_transparent
+            // 为 false (platform.rs Default impl), 必须显式置 true:
+            // Windows 下 hide_title_bar = appears_transparent (gpui-pre-windows window.rs:487),
+            // 置 true 后 gpui 接管 WM_NCCALCSIZE 使内容区铺满整窗 (events.rs:785),
+            // 且 Drag hitbox 命中测试路径才生效 (events.rs:1005).
+            titlebar: Some(TitlebarOptions {
+                appears_transparent: true,
+                ..Default::default()
+            }),
             ..Default::default()
         };
 
