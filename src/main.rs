@@ -89,6 +89,7 @@ fn main() {
         // 0.13.0 起 open_window 异步开窗并返回 Task<Result<...>>; 无需结果时 detach_and_log_err
         // (注意: 丢弃未完成的 Task 会取消开窗请求, 必须显式 detach).
         // P2-21: 主实例安装 WM_COPYDATA 接收 hook (gpui 主线程消息泵层拦截).
+        // P2-20: 同一 hook 兼处理托盘回调消息.
         #[cfg(windows)]
         win32::single_instance::install_copydata_receiver();
 
@@ -104,6 +105,14 @@ fn main() {
                 }
             })
             .detach();
+
+            // P2-20 系统托盘: 图标复用应用图标, tooltip "lof-timer",
+            // 右键菜单「退出」+ 双击还原窗口 (回调经 WH_GETMESSAGE hook 分发).
+            #[cfg(windows)]
+            if let Some(hwnd) = win32::hwnd_of(window) {
+                win32::tray::install(hwnd);
+            }
+
             view
         });
         task.detach_and_log_err(cx);

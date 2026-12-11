@@ -208,12 +208,17 @@ pub fn install_copydata_receiver() {
         // code >= 0: HC_ACTION (消息到达).
         if code >= 0 && lparam.0 != 0 {
             let msg = unsafe { &*(lparam.0 as *const MSG) };
+            // P2-21 单实例: WM_COPYDATA 激活通知.
             if msg.message == WM_COPYDATA && msg.lParam.0 != 0 {
                 let cds = unsafe { &*(msg.lParam.0 as *const COPYDATASTRUCT) };
                 if cds.dwData == COPYDATA_MAGIC {
                     activate_self_window();
                     return LRESULT(1); // 吞掉消息, 不再派发.
                 }
+            }
+            // P2-20 托盘: 回调消息 (双击还原 / 右键菜单).
+            if super::tray::handle_tray_message(msg) {
+                return LRESULT(1);
             }
         }
         // CallNextHookEx: chain=NULL (线程级 hook).
@@ -241,4 +246,187 @@ fn activate_self_window() {
         }
     }
 }
+}
+
+/// P2-20 系统托盘 (Windows): Shell_NotifyIcon + 右键菜单「退出」+ 双击还原.
+pub mod tray {
+    use windows::Win32::Foundation::{HWND, POINT, WPARAM};
+    use windows::Win32::UI::Shell::{
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NOTIFYICONDATAW, Shell_NotifyIconW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_STRING, MSG,
+        TPM_RIGHTBUTTON, TrackPopupMenu, WM_COMMAND, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_USER,
+    };
+
+    /// 托盘图标 ID (同一窗口多图标时区分用).
+    const TRAY_ID: u32 = 1;
+    /// 「退出」菜单项命令 ID.
+    const MENU_EXIT: usize = 1001;
+    /// tooltip 文案 (对齐旧版 Tauri tray tooltip).
+    const TOOLTIP: &str = "lof-timer";
+
+    thread_local! {
+        /// 托盘回调消息 ID (WM_USER + n, 进程内唯一即可).
+        static TRAY_CALLBACK_MSG: u32 = WM_USER + 100;
+        /// 托盘宿主窗口 HWND (Shell_NotifyIconW 要求有效窗口接收回调).
+        static TRAY_HWND: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// 安装系统托盘图标. `hwnd` 为 gpui 主窗口 HWND (回调消息宿主).
+    /// 图标复用应用图标 (LoadIconW IDI_APPLICATION 兜底; 后续可换自定义 .ico).
+    pub fn install(hwnd: HWND) {
+        TRAY_HWND.with(|h| h.set(Some(hwnd)));
+
+        let tip: [u16; 128] = {
+            let mut buf = [0u16; 128];
+            for (i, c) in TOOLTIP.encode_utf16().take(127).enumerate() {
+                buf[i] = c;
+            }
+            buf
+        };
+
+        let nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: TRAY_ID,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: TRAY_CALLBACK_MSG.with(|m| *m),
+            hIcon: unsafe { load_app_icon() },
+            szTip: tip,
+            ..Default::default()
+        };
+
+        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+        if !ok.as_bool() {
+            eprintln!("[lof-timer] Shell_NotifyIconW(NIM_ADD) 失败");
+        }
+    }
+
+    /// 移除托盘图标 (进程退出前调用).
+    pub fn uninstall() {
+        let hwnd = TRAY_HWND.with(|h| h.get());
+        if let Some(hwnd) = hwnd {
+            let nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: hwnd,
+                uID: TRAY_ID,
+                ..Default::default()
+            };
+            unsafe {
+                let _ = Shell_NotifyIconW(windows::Win32::UI::Shell::NIM_DELETE, &nid);
+            }
+        }
+    }
+
+    /// 处理托盘回调消息 (在 WH_GETMESSAGE hook 中调用).
+    /// 返回 true 表示已消费该消息.
+    pub fn handle_tray_message(msg: &MSG) -> bool {
+        let expected = TRAY_CALLBACK_MSG.with(|m| *m);
+        if msg.message != expected {
+            return false;
+        }
+        // lParam 低位为鼠标事件 (WM_LBUTTONUP / WM_LBUTTONDBLCLK / WM_CONTEXTMENU).
+        let event = (msg.lParam.0 & 0xFFFF) as u32;
+        match event {
+            WM_LBUTTONDBLCLK => {
+                // 双击托盘图标: 还原 + 显示 + 聚焦窗口.
+                restore_main_window();
+                true
+            }
+            WM_CONTEXTMENU | WM_RBUTTONUP_EVENT => {
+                // 右键: 弹出菜单 (退出).
+                show_context_menu(msg);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 右键事件常量 (WM_RBUTTONUP = 516, windows crate 未导出则本地定义).
+    const WM_RBUTTONUP_EVENT: u32 = 516;
+
+    /// 加载应用图标作为托盘图标.
+    fn load_app_icon() -> windows::Win32::UI::WindowsAndMessaging::HICON {
+        use windows::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
+        unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
+    }
+
+    /// 还原并聚焦主窗口 (双击托盘 / 菜单触发).
+    fn restore_main_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
+        let hwnd = TRAY_HWND.with(|h| h.get());
+        if let Some(hwnd) = hwnd {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
+    /// 在光标位置弹出托盘右键菜单 (含「退出」), 同步等待用户选择.
+    fn show_context_menu(_msg: &MSG) {
+        unsafe {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_err() {
+                return;
+            }
+            let menu: HMENU = match CreatePopupMenu() {
+                Ok(m) => m,
+                Err(_) => return,
+            };
+            // 「退出」菜单项 (简体中文).
+            let label = windows::core::HSTRING::from("退出");
+            if AppendMenuW(menu, MF_STRING, MENU_EXIT, &label).is_err() {
+                let _ = DestroyMenu(menu);
+                return;
+            }
+            // 前台窗口需先激活, 否则菜单点击外部不消失 (Win32 经典坑).
+            let hwnd = TRAY_HWND.with(|h| h.get()).unwrap_or_default();
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+
+            let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
+            // 通知系统菜单已关闭 (配合 SetForegroundWindow 保证点击外部自动收起).
+            #[allow(unused_must_use)]
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(hwnd),
+                windows::Win32::UI::WindowsAndMessaging::WM_NULL,
+                WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+
+            // TrackPopupMenu 不返回选择结果 —— 手动消息循环等待 WM_COMMAND.
+            let mut msg = MSG::default();
+            loop {
+                let ret = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetMessageW(
+                        &mut msg,
+                        None,
+                        WM_COMMAND,
+                        0,
+                    )
+                };
+                match ret.as_bool() {
+                    true => break, // 收到 WM_COMMAND (或 WM_QUIT).
+                    false => break, // WM_QUIT / 错误.
+                }
+            }
+            let _ = DestroyMenu(menu);
+
+            // wParam 低位为菜单项 ID.
+            let id = (msg.wParam.0 & 0xFFFF) as usize;
+            if id == MENU_EXIT {
+                tray_exit();
+            }
+        }
+    }
+
+    /// 退出应用: 移除托盘图标后终止进程.
+    fn tray_exit() {
+        uninstall();
+        // 优雅退出: PostQuitMessage 让 gpui 事件循环结束.
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
+        }
+    }
 }

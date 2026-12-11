@@ -20,11 +20,13 @@ raw-window-handle = "0.6"
 # F9/F11 (Windows-only): 精简模式置顶/隐藏任务栏 —— HWND 样式操作.
 # 版本与 gpui-pre-windows 0.3.16 对齐 (windows 0.62), features 按需最小化.
 # P2-21 单实例: Win32/System/Threading (CreateMutexW) + System/DataExchange (COPYDATASTRUCT).
+# P2-20 系统托盘: Win32/UI/Shell (Shell_NotifyIconW / NOTIFYICONDATAW).
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Threading",
     "Win32_System_DataExchange",
+    "Win32_UI_Shell",
 ] }
 
 # 发布体积优化: fat LTO + 单 codegen unit + 剥离符号 + panic=abort.
