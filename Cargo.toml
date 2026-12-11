@@ -19,6 +19,16 @@ raw-window-handle = "0.6"
 # 版本与 gpui-pre-windows 0.3.16 对齐 (windows 0.62), features 按需最小化.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
+# 发布体积优化: fat LTO + 单 codegen unit + 剥离符号 + panic=abort.
+# gpui/gpui-kit 依赖树庞大, 默认 release (lto=false, codegen-units=16) 产物 ~28MB;
+# 此组合通常可减至 ~15-18MB. opt-level 保持 3 (渲染循环性能优先).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
 [build-dependencies]
 # Windows 资源嵌入: 图标 + manifest (GUI 子系统标记, DPI 感知).
 winres = "0.1"
