@@ -1218,7 +1218,7 @@ fn slider_row(label: &'static str, value: u32, state: &Entity<SliderState>) -> i
                 ),
         )
         // occlude(): Slider 轨道铺满整行, 阻断行空白区点击穿透到 scrim.
-        // (Slider/Select 组件无 InteractiveElement::occlude, 用 div 包裹.)
+        // (Slider 组件无 InteractiveElement, 用 div 包裹.)
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
         .child(
             div()
@@ -1279,8 +1279,10 @@ fn switch_row(
 ) -> impl IntoElement {
     div()
         .mb(px(16.))
-        // occlude(): Switch 组件根 div 铺满整行 (h_flex w_full), 其 on_click 覆盖
-        // 全行 —— 点击 label/空白区也会触发 toggle. BlockMouse hitbox 使 hit_test
+        // 修复「点击 switch 外部同行区域误触 toggle」:
+        // gpui-component Switch (switch.rs:241) 根 div 无 hitbox, BaseSwitch
+        // (gpui-base switch.rs:393) on_click 挂在铺满整行的 Stateful<Div> 上 ——
+        // 点击 label/空白区也触发 toggle. occlude() BlockMouse hitbox 使 hit_test
         // 在 Switch hitbox 即 break, 行内其余区域不再命中 scrim/根容器 Drag.
         .occlude()
         .child(
