@@ -22,6 +22,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW,
 };
 
+// F11: Win11 默认窗口框架隐藏 (边框 + 非客户区渲染/关闭按钮区域).
+#[cfg(windows)]
+use windows::Win32::Graphics::Dwm::{
+    DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
+    DwmSetWindowAttribute,
+};
+
 /// 从 gpui Window 提取 Win32 HWND; 非 Windows/取不到时返回 None (调用方静默降级).
 pub fn hwnd_of(window: &gpui_kit::Window) -> Option<HWND> {
     // HasWindowHandle trait method 返回 Result<WindowHandle, HandleError>
@@ -33,10 +40,55 @@ pub fn hwnd_of(window: &gpui_kit::Window) -> Option<HWND> {
     }
 }
 
+/// F11: 隐藏 Win11 默认窗口框架 (边框 + 非客户区渲染/关闭按钮区域).
+///
+/// gpui-pre-windows 仅对 `WindowKind::PopUp` 调 `hide_dwm_border`
+/// (window.rs:584-586), Normal kind 窗口会被 Win11 画上默认框架:
+/// - 活动态系统强调色边框 (蓝边)
+/// - 顶部残留标题栏区域 + 右上角关闭按钮 (红×/灰块)
+///
+/// 本函数两步去框:
+/// 1. `DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED`: 禁用非客户区渲染,
+///    去掉整个 DWM 框架 (含关闭按钮区域). 这是主修复.
+/// 2. `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`: 显式去边框色 (对齐
+///    gpui-pre-windows window.rs:1655-1670 对 PopUp 的处理, 双保险).
+///
+/// ⚠️ 两个 attribute 均需 Win11 (build 22000+); 低版本静默跳过.
+pub fn hide_dwm_border(hwnd: HWND) {
+    #[cfg(windows)]
+    {
+        unsafe {
+            // 1. 禁用非客户区渲染 (去框架 + 关闭按钮区域).
+            let policy = DWMNCRP_DISABLED;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY,
+                &policy as *const _ as *const core::ffi::c_void,
+                std::mem::size_of_val(&policy) as u32,
+            );
+            // 2. 去边框色 (与 gpui-pre-windows hide_dwm_border 同构).
+            let color = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of_val(&color) as u32,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
 /// F9: 切换「置顶 + 隐藏任务栏」—— 精简模式开启, 完整模式关闭.
 /// `topmost=true`: HWND_TOPMOST + WS_EX_TOOLWINDOW (去 WS_EX_APPWINDOW);
 /// `topmost=false`: HWND_NOTOPMOST + 去 WS_EX_TOOLWINDOW (恢复普通应用窗口).
 pub fn set_compact_chrome(hwnd: HWND, topmost: bool) {
+    // F11: 无论精简/完整模式都去框 (Win11 Normal kind 默认有边框).
+    hide_dwm_border(hwnd);
+
     unsafe {
         // 1. 扩展样式: 加/去 TOOLWINDOW, 精简态同时去掉 APPWINDOW (对齐 PopUp kind).
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);

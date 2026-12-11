@@ -30,6 +30,8 @@ raw-window-handle = "0.6"
 # P2-20 系统托盘: Win32/UI/Shell (Shell_NotifyIconW / NOTIFYICONDATAW).
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    # F11: DwmSetWindowAttribute(DWMWA_BORDER_COLOR) 隐藏 Win11 默认窗口边框.
+    "Win32_Graphics_Dwm",
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Threading",
     "Win32_System_DataExchange",

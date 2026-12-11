@@ -352,6 +352,15 @@ impl AppView {
             config.total_cycles(),
         );
 
+        // F11: Win11 Normal kind 窗口默认有系统边框 (活动态蓝边), gpui-pre-windows
+        // 仅对 PopUp kind 去框 (window.rs:584-586). 此处无条件调一次 hide_dwm_border,
+        // 覆盖「完整模式启动」场景 (compact=false 时不会走下方 set_compact_chrome);
+        // 精简分支的 set_compact_chrome 内部也会再调, 幂等无副作用.
+        #[cfg(windows)]
+        if let Some(hwnd) = win32::hwnd_of(window) {
+            win32::hide_dwm_border(hwnd);
+        }
+
         // F9: 精简持久化 → 立即收缩 + 置顶/隐藏任务栏 (Windows-only, 其他平台静默降级);
         // 旧版 watch(compact) 非 immediate 存在启动缺口, 新版修正.
         if config.compact() {
@@ -785,13 +794,15 @@ impl Render for AppView {
                             .size(px(288.))
                             .thickness(px(16.))
                             .color(theme.primary)
-                            // 完整模式: 环心尺寸 72/26px.
+                            // 完整模式: 环心尺寸 72/26px, gap 4px, 默认 phi 行高.
                             .child(center_countdown(
                                 theme,
                                 &time_text,
                                 &cycle_text,
                                 px(72.),
                                 px(26.),
+                                px(4.),
+                                false,
                             )),
                     ),
             )
@@ -823,15 +834,18 @@ impl Render for AppView {
                 .items_center()
                 .justify_center()
                 .text_color(theme.foreground)
-                // 紧凑模式: 52/18px —— 内容块 ~90px, 仍小于窗口内容区高度 (~100px),
-                // 保证 flex 居中生效不被溢出裁剪 (§5 差异说明: 旧版 text-8xl 在
-                // 135px 窗口内同样溢出, 新版修正为真正居中).
+                // 紧凑模式: 76/16px, gap 2px + 紧行高 (line_height=字号等高).
+                // - 字号 52→76: "00:00" 等宽约占 228px/280px, 收紧两侧留白;
+                // - 紧行高消除 phi()≈1.618 默认行高的多余垂直留白 (中间空白主因);
+                // - 内容块 ~94px < 窗口高度 135px, flex 居中不被裁剪.
                 .child(center_countdown(
                     theme,
                     &time_text,
                     &cycle_text,
-                    px(52.),
-                    px(18.),
+                    px(76.),
+                    px(16.),
+                    px(2.),
+                    true,
                 ))
                 // F11/P2: 拖拽区域 —— 非交互区按住即拖动窗口 (对齐旧版 App.vue
                 // startDragging). Windows 后端将 WindowControlArea::Drag hitbox 映射为
@@ -1103,30 +1117,38 @@ fn center_countdown(
     cycle_text: &str,
     time_size: Pixels,
     cycle_size: Pixels,
+    gap: Pixels,
+    tight_leading: bool,
 ) -> impl IntoElement {
+    // GPUI 默认行高 = phi() ≈ 1.618 (style.rs:494): 64px 字号的行盒高达 ~103px,
+    // 字形只占其中一部分 —— 上下多余的 leading 是紧凑模式「中间空白大」的主因.
+    // tight_leading=true 时行高压到与字号等高 (line_height, styled.rs:740),
+    // 消除多余垂直留白; 完整模式保持默认 phi 行高不变.
+    // MM:SS 等宽加粗 (完整模式 72px; 原 text-8xl=96px, 窗口缩小后等比下调).
+    let mut time_el = div()
+        .text_size(time_size)
+        .font_weight(FontWeight::BOLD)
+        .font_family(theme.mono_font_family.clone())
+        .text_color(theme.primary)
+        .child(time_text.to_string());
+    // x/y 循环计数 (完整模式 26px).
+    let mut cycle_el = div()
+        .text_size(cycle_size)
+        .font_family(theme.mono_font_family.clone())
+        .text_color(theme.accent)
+        .child(cycle_text.to_string());
+    if tight_leading {
+        time_el = time_el.line_height(px(time_size.as_f32()));
+        cycle_el = cycle_el.line_height(px(cycle_size.as_f32()));
+    }
     div()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        // MM:SS 等宽加粗 (完整模式 72px; 原 text-8xl=96px, 窗口缩小后等比下调).
-        .child(
-            div()
-                .text_size(time_size)
-                .font_weight(FontWeight::BOLD)
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.primary)
-                .child(time_text.to_string()),
-        )
-        // x/y 循环计数 (完整模式 26px).
-        .child(
-            div()
-                .text_size(cycle_size)
-                .font_family(theme.mono_font_family.clone())
-                .text_color(theme.accent)
-                .child(cycle_text.to_string()),
-        )
+        .gap(gap)
+        .child(time_el)
+        .child(cycle_el)
 }
 
 /// S6: 单个滑块行的展示参数 (label + 当前值) 与状态句柄.
