@@ -1150,6 +1150,11 @@ fn settings_panel(
         .flex_col()
         .items_stretch()
         .p(px(16.))
+        // 修复「侧边栏空白处点击收起」: 面板自身 occlude() → BlockMouse hitbox,
+        // hit_test (window.rs:1189, rev 遍历) 在面板 hitbox 即 break —— 根容器 Drag
+        // hitbox 与 scrim 遮罩均不入 ids; 面板空白区点击不再冒泡到 scrim on_click.
+        // 交互控件 (Slider/Switch/Select/Button) 自带 hitbox 先于面板入列, 不受影响.
+        .occlude()
         // 标题行: 「设置」+ 版本号 (S8 再补全).
         .child(
             div()
