@@ -37,6 +37,17 @@ impl AssetSource for AppAssets {
 }
 
 fn main() {
+    // P2-21 单实例: 重复启动时通知已有实例激活窗口后退出.
+    // 非 Windows / Win32 调用失败 → 降级为多实例继续启动 (不阻塞主流程).
+    #[cfg(windows)]
+    {
+        match win32::single_instance::acquire_single_instance() {
+            Ok(true) => {}
+            Ok(false) => return, // 已有实例在运行, 本进程退出.
+            Err(e) => eprintln!("[lof-timer] 单实例检测失败, 降级为多实例: {e}"),
+        }
+    }
+
     application().with_assets(AppAssets).run(|cx| {
         init(cx);
         // P3/F8: 注册内置主题 (gpui-kit 仓库 themes/ 目录 36 套, Apache-2.0),
@@ -77,6 +88,10 @@ fn main() {
         // open_window 闭包签名: (window, cx) —— 传入 window 供 AppView::new 构造 SelectState.
         // 0.13.0 起 open_window 异步开窗并返回 Task<Result<...>>; 无需结果时 detach_and_log_err
         // (注意: 丢弃未完成的 Task 会取消开窗请求, 必须显式 detach).
+        // P2-21: 主实例安装 WM_COPYDATA 接收 hook (gpui 主线程消息泵层拦截).
+        #[cfg(windows)]
+        win32::single_instance::install_copydata_receiver();
+
         let task = open_window(options, cx, |window, cx| {
             let view = cx.new(|_cx| app_view::AppView::new(window, _cx));
             // 设计指南 (Overlays): Escape 收起最上层 overlay —— 设置抽屉.
