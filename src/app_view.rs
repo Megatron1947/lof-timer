@@ -939,6 +939,10 @@ impl Render for AppView {
             .left_0()
             .right_0()
             .h(px(64.))
+            // F10: 顶栏背景色 (适配主题) —— popover 为 gpui-component 主题的
+            // 「浮层表面」语义色 (theme_color.rs:203), 深浅主题自动适配;
+            // opacity 随 hover 态整体淡入淡出, 未呼出时背景同步透明.
+            .bg(theme.popover)
             // 同 button_row: 顶栏按钮区域阻断根容器 Drag hitbox, 保证单击生效
             // (代价: 顶部 64px 不可拖窗 —— 该区域本就是窗口控制区).
             .occlude()
