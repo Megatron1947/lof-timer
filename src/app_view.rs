@@ -38,9 +38,9 @@ use gpui_kit::component::{
     ActiveTheme as _, IndexPath, Sizable as _, Theme, ThemeRegistry, WindowExt,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, BoxShadow, ClickEvent, Context, Entity, FontWeight,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Subscription,
-    Task, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FontWeight, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Subscription, Task,
+    Window, div, px,
 };
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 
@@ -939,15 +939,10 @@ impl Render for AppView {
             .left_0()
             .right_0()
             .h(px(64.))
-            // F10: 顶栏半透明「磨砂」观感 —— GPUI 无元素级背景模糊 API
-            // (Background 仅纯色/渐变/图案; Mica/Blur 为窗口级 backdrop),
-            // 用 popover 语义色 75% 不透明度 + 底边柔和阴影模拟毛玻璃;
-            // popover 随主题深浅自动适配. 整条 opacity 随 hover 态切换,
-            // 未呼出时背景与按钮同步不可见 (§5: 淡入动画降级为瞬时).
-            .bg(theme.popover.opacity(0.75))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(2.), gpui_kit::black().opacity(0.18)).blur_radius(px(8.)),
-            ])
+            // F10: 顶栏背景色 (适配主题) —— popover 为 gpui-component 主题的
+            // 「浮层表面」语义色 (theme_color.rs:203), 深浅主题自动适配;
+            // opacity 随 hover 态整体淡入淡出, 未呼出时背景同步透明.
+            .bg(theme.popover)
             // 同 button_row: 顶栏按钮区域阻断根容器 Drag hitbox, 保证单击生效
             // (代价: 顶部 64px 不可拖窗 —— 该区域本就是窗口控制区).
             .occlude()
