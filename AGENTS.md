@@ -215,6 +215,10 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 
 - **悬停顶栏淡入动画**：旧版 `transition-opacity duration-300`；GPUI 无 CSS transition，
   降级为瞬时切换（视觉差异，交互语义不变）。
+- **悬停顶栏背景**：旧版仅紧凑模式有 `bg-base-300/40 backdrop-blur-sm`（半透明+背景模糊），
+  完整模式本就无背景；GPUI 无元素级 backdrop-blur API（Background 仅纯色/渐变，
+  Mica/Blur 为窗口级），实测 popover 底色方案与主体混色观感差，已回退为无背景版本
+  （对齐旧版完整模式行为）。
 - **启动即紧凑模式**：旧版 `watch(compact)` 非 immediate，持久化 compact=true 时启动窗口仍为
   正常尺寸（旧版缺口）；新版在 `AppView::new` 中立即收缩修正。
 - **设置抽屉关闭方式（有意改进，非回归）**：旧版仅能再点「设置」按钮收起（面板打开时
