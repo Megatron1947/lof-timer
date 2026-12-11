@@ -13,7 +13,7 @@
 //! - 置顶: SetWindowPos(HWND_TOPMOST / HWND_NOTOPMOST)
 //! - 隐藏任务栏: 加 WS_EX_TOOLWINDOW + 去 WS_EX_APPWINDOW (与 PopUp 一致)
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::RawWindowHandle;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
