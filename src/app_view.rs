@@ -939,17 +939,14 @@ impl Render for AppView {
             .left_0()
             .right_0()
             .h(px(64.))
-            // F10: 顶栏背景 —— 与主体区分的关键是「底边分隔线 + 投影」而非底色:
-            // popover 半透明叠在主题背景上对比度太低 (实测与主体混在一起),
-            // 改用不透明 popover + theme.border 1px 底边线 + 柔和投影,
-            // 形成明确的「浮层压在内容之上」观感. 整条 opacity 随 hover
-            // 态切换, 未呼出时背景与按钮同步不可见 (§5: 淡入降级为瞬时).
-            .bg(theme.popover)
-            .border_b(px(1.))
-            .border_color(theme.border.opacity(0.6))
+            // F10: 顶栏半透明「磨砂」观感 —— GPUI 无元素级背景模糊 API
+            // (Background 仅纯色/渐变/图案; Mica/Blur 为窗口级 backdrop),
+            // 用 popover 语义色 75% 不透明度 + 底边柔和阴影模拟毛玻璃;
+            // popover 随主题深浅自动适配. 整条 opacity 随 hover 态切换,
+            // 未呼出时背景与按钮同步不可见 (§5: 淡入动画降级为瞬时).
+            .bg(theme.popover.opacity(0.75))
             .shadow(vec![
-                BoxShadow::new(px(0.), px(3.), gpui_kit::black().opacity(0.12))
-                    .blur_radius(px(10.)),
+                BoxShadow::new(px(0.), px(2.), gpui_kit::black().opacity(0.18)).blur_radius(px(8.)),
             ])
             // 同 button_row: 顶栏按钮区域阻断根容器 Drag hitbox, 保证单击生效
             // (代价: 顶部 64px 不可拖窗 —— 该区域本就是窗口控制区).
