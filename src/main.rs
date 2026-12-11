@@ -104,7 +104,14 @@ fn main() {
         #[cfg(windows)]
         win32::single_instance::install_copydata_receiver();
 
-        let task = open_window(options, cx, |window, cx| {
+        // 不用 gpui_kit::open_window 而直接 cx.open_window + 自建 base::Root:
+        // WindowState (RootPlugin) 会无条件给窗口表面画 theme.background
+        // (gpui-component root.rs:890 .bg(cx.theme().tokens.background)),
+        // 导致紧凑模式「根容器不画背景透出桌面」失效 (实测实机不透明).
+        // Root 自身 style 在插件 style 之后 refine (gpui-base root.rs:325-328),
+        // 故在此用透明色覆盖表面背景; 完整模式自带 .bg(theme.background)
+        // (app_view.rs) 不受影响.
+        let task = cx.open_window(options, |window, cx| {
             let view = cx.new(|_cx| app_view::AppView::new(window, _cx));
             // 设计指南 (Overlays): Escape 收起最上层 overlay —— 设置抽屉.
             // observe_keystrokes 在按键解析后触发 (app.rs:2968), detach 后持续生效
@@ -127,7 +134,7 @@ fn main() {
                 win32::tray::install();
             }
 
-            view
+            cx.new(|cx| gpui_kit::base::Root::new(view, window, cx).bg(Hsla::transparent_black()))
         });
         task.detach_and_log_err(cx);
     });
