@@ -329,7 +329,16 @@ impl AppView {
         apply_named_theme(config.theme(), cx);
 
         // 开关回配置值 (受控 Switch 的 checked 来源).
-        self.autostart = config.auto_start();
+        // P1-8: autostart 以系统注册表实际状态为准 (AGENTS.md §8), 配置值仅兜底.
+        #[cfg(windows)]
+        {
+            let sys = win32::autostart::is_auto_started();
+            self.autostart = if config.auto_start() != sys { sys } else { config.auto_start() };
+        }
+        #[cfg(not(windows))]
+        {
+            self.autostart = config.auto_start();
+        }
         self.sound = config.sound();
 
         // 计时器装填配置值 (READY 态: apply_config 仅更新分母, start() 置满剩余时间).
@@ -429,8 +438,16 @@ impl AppView {
         });
         apply_named_theme(defaults.theme(), cx);
 
-        // 开关回默认.
-        self.autostart = defaults.auto_start();
+        // 开关回默认 (恢复默认设置: autostart 同步取消注册表自启).
+        #[cfg(windows)]
+        {
+            let _ = win32::autostart::set_auto_start(false);
+            self.autostart = false;
+        }
+        #[cfg(not(windows))]
+        {
+            self.autostart = defaults.auto_start();
+        }
         self.sound = defaults.sound();
 
         // 计时器: 旧版 resetConfig 走 updateConfig clamp 语义 (不清空运行时状态).
@@ -592,6 +609,11 @@ impl Render for AppView {
         // F7: 开关类设置立即落盘 (§5).
         let on_autostart_change = cx.listener(
             |this: &mut Self, checked: &bool, _: &mut Window, cx: &mut Context<Self>| {
+                // P1-8: 同步写 HKCU Run 注册表 (以系统实际状态为准).
+                #[cfg(windows)]
+                if let Err(e) = win32::autostart::set_auto_start(*checked) {
+                    eprintln!("[lof-timer] 开机自启设置失败: {e}");
+                }
                 this.autostart = *checked;
                 this.config = this.config.with_auto_start(*checked);
                 this.persist();

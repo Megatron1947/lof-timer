@@ -504,3 +504,121 @@ pub mod tray {
         windows::core::PCWSTR(std::ptr::null())
     }
 }
+
+/// P1-8 开机自启 (Windows): HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+///
+/// - set_auto_start(true): 写入 exe 路径 (带引号, 防路径含空格).
+/// - set_auto_start(false): RegDeleteValueW 删除值.
+/// - is_auto_started(): 查询注册表判断是否已配置自启.
+pub mod autostart {
+    use windows::Win32::Foundation::WIN32_ERROR;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_SZ, RegDeleteValueW, RegOpenKeyExW,
+        RegQueryValueExW, RegSetValueExW,
+    };
+
+    /// 自启注册表子键 (HKCU Run).
+    const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    /// 自启值名.
+    const VALUE_NAME: &str = "lof-timer";
+
+    /// PCWSTR 包装 (&str → UTF-16 NUL 结尾).
+    fn pcwstr(s: &str) -> windows::core::PCWSTR {
+        let h = windows::core::HSTRING::from(s);
+        // SAFETY: HSTRING Deref<[u16]>, from_wide 末尾补 NUL.
+        unsafe { windows::core::PCWSTR::from_raw(h.as_ptr()) }
+    }
+
+    /// 获取当前 exe 完整路径 (带引号).
+    fn current_exe_path() -> Option<String> {
+        let mut buf = [0u16; 260];
+        let len = unsafe {
+            windows::Win32::System::LibraryLoader::GetModuleFileNameW(None, &mut buf)
+        };
+        if len == 0 || len as usize >= buf.len() {
+            return None;
+        }
+        let path: String = String::from_utf16_lossy(&buf[..len as usize]);
+        Some(format!("\"{path}\""))
+    }
+
+    /// 打开 HKCU Run 键 (KEY_WRITE).
+    fn open_run_key() -> Option<HKEY> {
+        let mut hkey = HKEY::default();
+        let err = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                pcwstr(RUN_KEY),
+                None,
+                KEY_WRITE,
+                &mut hkey,
+            )
+        };
+        if err == WIN32_ERROR(0) {
+            Some(hkey)
+        } else {
+            None
+        }
+    }
+
+    /// 设置/取消开机自启. `enable=true` 写入 exe 路径; false 删除值.
+    pub fn set_auto_start(enable: bool) -> Result<(), String> {
+        if enable {
+            let path = current_exe_path().ok_or("无法获取 exe 路径")?;
+            let hkey = open_run_key().ok_or("无法打开 Run 注册表键")?;
+            // REG_SZ 值: UTF-16 字节序列.
+            let data: Vec<u8> = path.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+            let err = unsafe {
+                RegSetValueExW(
+                    hkey,
+                    pcwstr(VALUE_NAME),
+                    None,
+                    REG_SZ,
+                    Some(&data),
+                )
+            };
+            if err != WIN32_ERROR(0) {
+                return Err(format!("RegSetValueExW 失败: {:?}", err));
+            }
+        } else {
+            let hkey = open_run_key().ok_or("无法打开 Run 注册表键")?;
+            let err = unsafe { RegDeleteValueW(hkey, pcwstr(VALUE_NAME)) };
+            // 值不存在时 ERROR_FILE_NOT_FOUND (2) 也视为成功.
+            if err != WIN32_ERROR(0) && err != WIN32_ERROR(2) {
+                return Err(format!("RegDeleteValueW 失败: {:?}", err));
+            }
+        }
+        Ok(())
+    }
+
+    /// 查询是否已配置开机自启.
+    pub fn is_auto_started() -> bool {
+        let mut hkey = HKEY::default();
+        // KEY_READ = 131079 (只读查询).
+        let err = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                pcwstr(RUN_KEY),
+                None,
+                windows::Win32::System::Registry::REG_SAM_FLAGS(131079),
+                &mut hkey,
+            )
+        };
+        if err != WIN32_ERROR(0) {
+            return false;
+        }
+        let mut buf = [0u16; 260];
+        let mut size = (buf.len() * 2) as u32;
+        let err = unsafe {
+            RegQueryValueExW(
+                hkey,
+                pcwstr(VALUE_NAME),
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut size),
+            )
+        };
+        err == WIN32_ERROR(0)
+    }
+}
