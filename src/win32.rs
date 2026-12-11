@@ -178,7 +178,8 @@ pub mod single_instance {
             return Ok(false);
         }
         // 持有 handle (泄漏到进程结束, OS 自动释放 mutex).
-        std::mem::forget(handle);
+        // HANDLE 是 Copy 类型, mem::forget 无意义; let _ = 显式丢弃.
+        let _ = handle;
         Ok(true)
     }
 
@@ -281,7 +282,8 @@ pub mod single_instance {
         let hook: HHOOK =
             unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(get_message_proc), None, 0) }
                 .unwrap_or_default();
-        std::mem::forget(hook);
+        // HHOOK 是 Copy 类型, mem::forget 无意义; let _ = 显式丢弃.
+        let _ = hook;
     }
 
     /// 激活自身主窗口: 枚举本进程顶层 lof-timer 窗口并置顶.
@@ -370,38 +372,41 @@ pub mod tray {
     /// 托盘线程主函数: 注册窗口类 → 创建隐藏窗口 → Shell_NotifyIcon → 消息循环.
     unsafe fn tray_thread_main() {
         // 1. 注册窗口类 (WndProc 处理托盘回调 + 菜单命令).
+        // Rust 2024: unsafe fn 体内调用 unsafe 函数需显式 unsafe {}.
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(tray_wnd_proc),
             hInstance: windows::Win32::Foundation::HINSTANCE(
-                windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
+                unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None) }
                     .map(|h| h.0 as *mut core::ffi::c_void)
                     .unwrap_or(std::ptr::null_mut()),
             ),
             lpszClassName: class_name_pcwstr(),
             ..Default::default()
         };
-        let class_atom = RegisterClassExW(&wc);
+        let class_atom = unsafe { RegisterClassExW(&wc) };
         if class_atom == 0 {
             eprintln!("[lof-timer] 托盘窗口类注册失败");
             return;
         }
 
         // 2. 创建隐藏消息窗口 (WS_POPUP, 不 ShowWindow → 任务栏不可见).
-        let hwnd = CreateWindowExW(
-            windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
-            class_name_pcwstr(),
-            null_pcwstr(),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(wc.hInstance),
-            None,
-        );
+        let hwnd = unsafe {
+            CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
+                class_name_pcwstr(),
+                null_pcwstr(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(wc.hInstance),
+                None,
+            )
+        };
         let hwnd = match hwnd {
             Ok(h) => h,
             Err(e) => {
@@ -429,14 +434,14 @@ pub mod tray {
             szTip: tip,
             ..Default::default()
         };
-        if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+        if !unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool() {
             eprintln!("[lof-timer] Shell_NotifyIconW(NIM_ADD) 失败");
             return;
         }
 
         // 4. 标准消息循环 (GetMessage/Translate/Dispatch).
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
             unsafe {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -445,7 +450,7 @@ pub mod tray {
 
         // 5. 循环结束 (WM_QUIT): 清理托盘图标 + 销毁窗口.
         remove_tray_icon(hwnd);
-        let _ = DestroyWindow(hwnd);
+        let _ = unsafe { DestroyWindow(hwnd) };
     }
 
     /// WndProc: 处理托盘回调消息 + 菜单命令 + 销毁.
@@ -478,7 +483,7 @@ pub mod tray {
                 remove_tray_icon(hwnd);
                 windows::Win32::Foundation::LRESULT(0)
             }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
     }
 
@@ -594,8 +599,8 @@ pub mod autostart {
     /// PCWSTR 包装 (&str → UTF-16 NUL 结尾).
     fn pcwstr(s: &str) -> windows::core::PCWSTR {
         let h = windows::core::HSTRING::from(s);
-        // SAFETY: HSTRING Deref<[u16]>, from_wide 末尾补 NUL.
-        unsafe { windows::core::PCWSTR::from_raw(h.as_ptr()) }
+        // PCWSTR::from_raw 在 windows-core 0.62 中是 safe fn, 无需 unsafe 块.
+        windows::core::PCWSTR::from_raw(h.as_ptr())
     }
 
     /// 获取当前 exe 完整路径 (带引号).

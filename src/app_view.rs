@@ -964,16 +964,17 @@ impl Render for AppView {
                 let _ = cx;
             },
         );
-        // 注: on_hover 仅 StatefulInteractiveElement 提供 (impl 对 Stateful<E>, div.rs:4219),
-        // 需先经 InteractiveElement::id() (div.rs:802) 将 Div 转为 Stateful<Div>.
+        // F10: 顶栏 occlude() 阻断根容器 Drag hitbox 穿透到按钮
+        // (同 button_row line 725-727 的修复). 顶栏空白区域暂不支持拖拽 ——
+        // GPUI WM_NCHITTEST 回调 (window.rs:2533-2540) 无法区分「鼠标在按钮上」
+        // 还是「在空白处」: 若加 Drag hitbox, 按钮单击被 OS 标题栏拖动流程吞掉
+        // (需双击); 若不加, 空白区域不可拖. 二者互斥, 优先保证按钮单击.
         let hover_strip = div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .h(px(64.))
-            // 同 button_row: 顶栏按钮区域阻断根容器 Drag hitbox, 保证单击生效
-            // (代价: 顶部 64px 不可拖窗 —— 该区域本就是窗口控制区).
             .occlude()
             .id("navbar-hover-strip")
             .on_hover(cx.listener(
