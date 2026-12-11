@@ -1224,7 +1224,7 @@ fn settings_panel(
                     div()
                         .text_xs()
                         .text_color(theme.foreground.opacity(0.5))
-                        .child("v1.0.1"),
+                        .child("v2.0.0"),
                 ),
         )
         // 专注时间: 5–60, step 5, 默认 25.

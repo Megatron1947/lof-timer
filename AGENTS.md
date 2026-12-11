@@ -110,7 +110,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       （即使加 default_prevented() 守卫也无法覆盖 Slider/Switch —— 它们不调
       prevent_default）。故仅保留 Windows Drag hitbox 路径；Linux/WSLg 开发环境
       用 WM 自带方式移动窗口（Alt+drag / Super+drag）。
-      ⏳ Windows 实机拖拽待回归
+      ✅ Windows 实机拖拽已回归验证
 - [x] **P2/H** 透明背景窗口 —— ✅ `window_background: WindowBackgroundAppearance::Transparent`
       （Windows DWM composition attribute / X11 update_transparency，§7）；仅紧凑模式根容器不画
       `.bg()` 透出桌面，完整模式保持主题色（对齐旧版行为）（F11/F8）
@@ -118,7 +118,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
       精简界面 = 仅倒计时 + 悬停顶栏（重置/开始暂停/快进(dev)）（F9）。平台 API 需核实（§7）
       —— ✅ 尺寸切换(`Window::resize`)+紧凑 UI+持久化+启动即紧凑修正 已落地；置顶/隐藏任务栏
       经 `src/win32.rs` HWND 路线实现（WS_EX_TOOLWINDOW + SetWindowPos TOPMOST，随模式切换），
-      Windows-only、其他平台静默降级；⏳ 实机效果待 Windows 验证
+      Windows-only、其他平台静默降级；✅ 实机效果已经 Windows 验证
 - [x] **P2/E~M** 悬停顶栏：默认透明、移入淡入，含 模式切换 / 最小化 / 关闭；修复「恢复后 hover 残留」
       —— ✅ 完成：hover 残留修复沿用旧版策略（最小化/关闭前先重置 hover 态，无需窗口激活事件）；
       淡入动画降级为瞬时切换（见 §5 差异说明）（F10）
@@ -128,7 +128,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - [x] **P2/H** 系统托盘 —— ✅ `src/win32.rs` `win32::tray`：Shell_NotifyIconW + 专用隐藏消息窗口
       + 独立线程消息循环（未用 tray-icon crate）；tooltip "lof-timer"、右键菜单[退出]、
       左键双击→SW_RESTORE+SetForegroundWindow（F13）。图标复用 `assets/icons/`。
-      ⏳ Windows 实机待回归
+      ✅ Windows 实机已回归验证
 - [x] **P2/E~M** 单例模式 —— ✅ `src/win32.rs` `win32::single_instance`：CreateMutexW
       （`Global\lof-timer-single-instance`）+ WM_COPYDATA（magic 'LTMR'）跨进程激活；
       接收端经 SetWindowsHookExW(WH_GETMESSAGE) 在消息泵层拦截（gpui 事件循环无
@@ -233,7 +233,7 @@ lof-timer 是一个番茄时钟小工具：专注/休息循环倒计时、双层
 - **置顶/隐藏任务栏（Windows-only）**：GPUI 无公开 API，经 `src/win32.rs` 直接操作 HWND
   （精简态加 WS_EX_TOOLWINDOW + 清 WS_EX_APPWINDOW → 隐藏任务栏；SetWindowPos(HWND_TOPMOST)
   → 置顶）。非 Windows 平台静默降级（不置顶、正常显示任务栏），行为差异仅影响开发环境。
-  ⏳ WSL2/Linux 无法实机验证，需在真实 Windows 上回归。
+  ✅ 已在真实 Windows 上回归验证通过。
 
 ---
 
