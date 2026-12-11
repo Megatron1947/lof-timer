@@ -577,7 +577,7 @@ impl Render for AppView {
                 // 状态文字占位 (旧版 h-8 w-24).
                 .child(Skeleton::new().w(px(96.)).h(px(32.)))
                 // 圆环占位 (旧版 h-80 w-80 rounded-full; 新版环外径 280px).
-                .child(Skeleton::new().w(px(280.)).h(px(280.)).rounded(px(9999.)))
+                .child(Skeleton::new().w(px(316.)).h(px(316.)).rounded(px(9999.)))
                 // 按钮行占位 (旧版 3× h-14 w-14 rounded-full gap-4; 新版按钮 56px).
                 .child(
                     div()
@@ -741,7 +741,7 @@ impl Render for AppView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(28.))
+            .gap(px(24.))
             // S2: 状态文字, 「就绪」大字置于环形上方 (F5: 随 TimerStatus 动态展示).
             // (旧版: text-3xl font-medium, 前景色 80% 不透明度).
             .child(
@@ -754,15 +754,16 @@ impl Render for AppView {
             // S3/S4: 双层环形进度 + 中心倒计时 (F4: 接入真实进度).
             // 外圈细环 = 循环总进度 (accent); 内圈粗环 = 当前阶段进度 (primary);
             // 暂停时 phase_progress 按 previous_status 计算分母 (§5, TimerState 内部处理);
-            // 尺寸按缩小后的窗口等比下调 (外环 280px, 倒计时 72px), 保证放得下.
+            // 尺寸按窗口封顶 372x560 贴合计算 (外环 316px, 左右边距 ~28px;
+            // 倒计时 72px), 收紧旧版四周留白过多的观感.
             .child(
                 RadialProgress::new(cycle_progress)
-                    .size(px(280.))
-                    .thickness(px(4.))
+                    .size(px(316.))
+                    .thickness(px(5.))
                     .color(theme.accent)
                     .child(
                         RadialProgress::new(phase_progress)
-                            .size(px(256.))
+                            .size(px(288.))
                             .thickness(px(16.))
                             .color(theme.primary)
                             // 完整模式: 环心尺寸 72/26px.

@@ -56,15 +56,17 @@ fn main() {
 
         // 窗口尺寸: 旧版 Tauri 写死 380x680, 但在小屏 / 高 DPI (Windows 缩放) 下会超出可视区.
         // 改为按「主显示器可见区域」动态计算 —— 取宽度的 ~45%、高度的 ~62%, 并分别封顶在
-        // 380x660 (≈旧版尺寸). 这样窗口永远不会超过屏幕, 同时在常规屏幕上保持接近旧版的观感.
+        // 372x560. 这样窗口永远不会超过屏幕; 封顶值按内容实际占位收紧 (环外径 316 +
+        // 左右边距 ~28 / 状态字+间隙+按钮行 ~462 + 上下边距 ~49), 避免旧版 380x660
+        // 下四周留白过多的观感问题.
         let (width, height) = {
-            let fallback = (px(340.), px(580.));
+            let fallback = (px(372.), px(560.));
             match cx.primary_display().map(|d| d.visible_bounds()) {
                 Some(vb) if vb.size.width > Pixels::ZERO && vb.size.height > Pixels::ZERO => {
-                    // 宽度不超过屏幕的 45%, 高度不超过屏幕的 62%, 且各自封顶在旧版尺寸附近.
+                    // 宽度不超过屏幕的 45%, 高度不超过屏幕的 62%, 且各自封顶在内容贴合尺寸.
                     (
-                        min_px(vb.size.width * 0.45, px(380.)),
-                        min_px(vb.size.height * 0.62, px(660.)),
+                        min_px(vb.size.width * 0.45, px(372.)),
+                        min_px(vb.size.height * 0.62, px(560.)),
                     )
                 }
                 // 无显示器信息或尺寸为 0 时退回一个稳妥的小尺寸.
