@@ -1279,11 +1279,7 @@ fn switch_row(
 ) -> impl IntoElement {
     div()
         .mb(px(16.))
-        // 修复「点击 switch 外部同行区域误触 toggle」:
-        // gpui-component Switch (switch.rs:241) 根 div 无 hitbox, BaseSwitch
-        // (gpui-base switch.rs:393) on_click 挂在铺满整行的 Stateful<Div> 上 ——
-        // 点击 label/空白区也触发 toggle. occlude() BlockMouse hitbox 使 hit_test
-        // 在 Switch hitbox 即 break, 行内其余区域不再命中 scrim/根容器 Drag.
+        // occlude() BlockMouse hitbox 使行内空白区点击不再穿透到 scrim/根容器 Drag.
         .occlude()
         .child(
             div()
@@ -1291,11 +1287,20 @@ fn switch_row(
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label)),
         )
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
+        // 修复「点击 switch 右侧同行空白区误触 toggle」:
+        // gpui-component Switch (switch.rs) 外层是块级 div, 内层 BaseSwitch
+        // (gpui-base switch.rs render) 为 h_flex —— 块级子元素默认撑满父宽,
+        // on_click 因此覆盖整行. 用 flex-row 包裹使主轴尺寸收缩为内容宽度
+        // (仅轨道 ~36px), 空白区落在无交互的包裹层上, 由外层 occlude() 兜底.
         .child(
-            Switch::new(id)
-                .checked(checked)
-                .on_change(on_change)
-                .accessibility_label(label),
+            div()
+                .flex()
+                .child(
+                    Switch::new(id)
+                        .checked(checked)
+                        .on_change(on_change)
+                        .accessibility_label(label),
+                ),
         )
 }
 
