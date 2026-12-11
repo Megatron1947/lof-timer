@@ -250,7 +250,10 @@ fn activate_self_window() {
 /// - Shell_NotifyIconW 回调消息 (WM_USER+n) PostMessage 到隐藏窗口;
 /// - TrackPopupMenu 的 WM_COMMAND 也派发到该窗口队列;
 /// - 独立线程跑标准 GetMessage/Translate/Dispatch 循环, WndProc 处理两类消息.
-/// 不依赖 WH_GETMESSAGE hook (gpui 主线程消息泵路径不可控, hook 拦截不到托盘回调).
+///
+/// 关键: gpui 主窗口 HWND 由主线程在 open_window 后注册 (set_main_hwnd),
+/// 托盘线程通过它定位并还原/退出主应用 —— 不能 ShowWindow 隐藏窗口自身
+/// (那会让任务栏出现幽灵实例, 且 PostQuitMessage 只结束托盘线程).
 pub mod tray {
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
     use windows::Win32::UI::Shell::{
@@ -259,9 +262,9 @@ pub mod tray {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, GetMessageW, GetCursorPos, HMENU, MF_STRING, MSG, PostMessageW,
-        PostQuitMessage, RegisterClassExW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu,
-        TranslateMessage, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
-        WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_POPUP,
+        PostQuitMessage, RegisterClassExW, SetForegroundWindow,
+        ShowWindow, SW_RESTORE, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_COMMAND,
+        WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_POPUP,
     };
 
     /// 托盘图标 ID.
@@ -270,23 +273,31 @@ pub mod tray {
     const MENU_EXIT: usize = 1001;
     /// tooltip 文案 (对齐旧版 Tauri tray tooltip).
     const TOOLTIP: &str = "lof-timer";
-    /// PCWSTR 包装 (UTF-16 NUL 结尾, 由 &str 转换).
-    fn class_name_pcwstr() -> windows::core::PCWSTR {
-        let h = windows::core::HSTRING::from("lof-timer-tray-msg");
-        // HSTRING Deref<[u16]>, from_wide 写入时已在末尾补 NUL.
-        windows::core::PCWSTR::from_raw(h.as_ptr())
-    }
-
-    /// PCWSTR 包装 (空窗口标题).
-    fn null_pcwstr() -> windows::core::PCWSTR {
-        windows::core::PCWSTR(std::ptr::null())
-    }
 
     thread_local! {
         /// 托盘回调消息 ID (WM_USER + n).
         static TRAY_CALLBACK_MSG: u32 = WM_USER + 100;
         /// 隐藏消息窗口 HWND.
         static TRAY_HWND: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// gpui 主窗口 HWND (主线程注册, 托盘线程读取).
+    static MAIN_HWND: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    /// 主线程在 open_window 后调用, 注册 gpui 主窗口 HWND.
+    pub fn set_main_hwnd(hwnd: HWND) {
+        MAIN_HWND.store(hwnd.0 as *mut std::ffi::c_void, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 获取 gpui 主窗口 HWND (托盘线程调用).
+    fn main_hwnd() -> Option<HWND> {
+        let p = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if p.is_null() {
+            None
+        } else {
+            Some(HWND(p as *mut _))
+        }
     }
 
     /// 安装系统托盘图标 (在独立线程调用, 内部启动消息循环).
@@ -317,7 +328,7 @@ pub mod tray {
             return;
         }
 
-        // 2. 创建隐藏消息窗口 (WS_POPUP + SW_HIDE, 不可见).
+        // 2. 创建隐藏消息窗口 (WS_POPUP, 不 ShowWindow → 任务栏不可见).
         let hwnd = CreateWindowExW(
             windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
             class_name_pcwstr(),
@@ -400,7 +411,7 @@ pub mod tray {
             WM_COMMAND => {
                 let id = (wparam.0 & 0xFFFF) as usize;
                 if id == MENU_EXIT {
-                    PostQuitMessage(0);
+                    exit_main_app();
                 }
                 windows::Win32::Foundation::LRESULT(0)
             }
@@ -420,13 +431,24 @@ pub mod tray {
 
     /// 还原并聚焦 gpui 主窗口 (双击托盘触发).
     fn restore_main_window() {
-        use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
-        let hwnd = TRAY_HWND.with(|h| h.get());
-        if let Some(hwnd) = hwnd {
+        if let Some(hwnd) = main_hwnd() {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
             }
+        }
+    }
+
+    /// 退出主应用: PostQuitMessage 到 gpui 主线程消息队列 (结束事件循环).
+    fn exit_main_app() {
+        if let Some(hwnd) = main_hwnd() {
+            unsafe {
+                // WM_CLOSE 让 gpui 走正常关闭流程; 兜底再 PostQuitMessage.
+                let _ = PostMessageW(Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        } else {
+            // 主窗口未注册 (异常): 直接结束托盘线程.
+            unsafe { PostQuitMessage(0) };
         }
     }
 
@@ -468,5 +490,17 @@ pub mod tray {
         unsafe {
             let _ = Shell_NotifyIconW(windows::Win32::UI::Shell::NIM_DELETE, &nid);
         }
+    }
+
+    /// PCWSTR 包装 (UTF-16 NUL 结尾, 由 &str 转换).
+    fn class_name_pcwstr() -> windows::core::PCWSTR {
+        let h = windows::core::HSTRING::from("lof-timer-tray-msg");
+        // HSTRING Deref<[u16]>, from_wide 写入时已在末尾补 NUL.
+        windows::core::PCWSTR::from_raw(h.as_ptr())
+    }
+
+    /// PCWSTR 包装 (空窗口标题).
+    fn null_pcwstr() -> windows::core::PCWSTR {
+        windows::core::PCWSTR(std::ptr::null())
     }
 }

@@ -106,10 +106,15 @@ fn main() {
             })
             .detach();
 
-            // P2-20 系统托盘: 专用隐藏窗口 + 独立线程消息循环,
-            // tooltip "lof-timer", 右键菜单「退出」+ 双击还原 gpui 主窗口.
+            // P2-20 系统托盘: 注册 gpui 主窗口 HWND (托盘线程据此还原/退出),
+            // 再启动独立托盘线程 (隐藏消息窗口 + 消息循环).
             #[cfg(windows)]
-            win32::tray::install();
+            {
+                if let Some(hwnd) = win32::hwnd_of(window) {
+                    win32::tray::set_main_hwnd(hwnd);
+                }
+                win32::tray::install();
+            }
 
             view
         });
