@@ -1217,8 +1217,14 @@ fn slider_row(label: &'static str, value: u32, state: &Entity<SliderState>) -> i
                         .child(format!("{value}")),
                 ),
         )
+        // occlude(): Slider 轨道铺满整行, 阻断行空白区点击穿透到 scrim.
+        // (Slider/Select 组件无 InteractiveElement::occlude, 用 div 包裹.)
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
-        .child(Slider::new(state).accessibility_label(label.to_string()))
+        .child(
+            div()
+                .occlude()
+                .child(Slider::new(state).accessibility_label(label.to_string())),
+        )
 }
 
 /// S7/P3: 主题行 —— label「主题」+ Select (选中 theme_name).
@@ -1252,8 +1258,14 @@ fn theme_select_row(
                 ),
         )
         // S7/P3: 主题 Select —— 确认时经 apply_named_theme 切换命名主题.
+        // occlude(): 阻断行空白区点击穿透到 scrim (同 switch_row/slider_row).
+        // (Select 组件无 InteractiveElement::occlude, 用 div 包裹.)
         // 领域派生的稳定 ElementId (coding guides: 禁止列表下标做 id).
-        .child(Select::new(theme_select).accessibility_label("主题"))
+        .child(
+            div()
+                .occlude()
+                .child(Select::new(theme_select).accessibility_label("主题")),
+        )
 }
 
 /// S8: 开关行 —— label 在上, 受控 Switch 在下 (对齐旧版 Settings.vue 的 toggle 布局).
@@ -1267,6 +1279,10 @@ fn switch_row(
 ) -> impl IntoElement {
     div()
         .mb(px(16.))
+        // occlude(): Switch 组件根 div 铺满整行 (h_flex w_full), 其 on_click 覆盖
+        // 全行 —— 点击 label/空白区也会触发 toggle. BlockMouse hitbox 使 hit_test
+        // 在 Switch hitbox 即 break, 行内其余区域不再命中 scrim/根容器 Drag.
+        .occlude()
         .child(
             div()
                 .mb(px(4.))
