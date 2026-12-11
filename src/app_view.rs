@@ -998,8 +998,9 @@ impl Render for AppView {
                                 .on_click(on_nav_toggle),
                         );
                 }
-                if cfg!(debug_assertions) && running {
-                    // F18: 快进 —— 仅 debug build 且运行中 (对齐旧版 devMode 门控).
+                if cfg!(feature = "dev") && running {
+                    // F18: 快进 —— 仅 dev feature 构建且运行中
+                    // (对齐旧版 import.meta.env.DEV 门控; cargo build --features dev).
                     let on_nav_ff = cx.listener(
                         |this: &mut Self,
                          _: &ClickEvent,

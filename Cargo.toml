@@ -5,6 +5,13 @@ edition = "2024"
 authors = ["m19"]
 description = "番茄时钟桌面小工具 (gpui-kit 重写版)"
 
+[features]
+# F18 dev 模式 (对齐旧版 import.meta.env.DEV): 顶栏显示快进调试按钮,
+# 便于快速触发阶段切换验证通知/音效链路.
+# 默认关闭 —— release 构建不含调试入口; 开发时 cargo build --features dev.
+default = []
+dev = []
+
 [dependencies]
 gpui-kit = "0.13.0"
 # 配置持久化 (F7): TOML + 平台目录解析; serde_json 仅用于一次性迁移旧 settings.json.
