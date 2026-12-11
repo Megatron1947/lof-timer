@@ -663,6 +663,14 @@ impl Render for AppView {
             .flex_row()
             .gap(px(16.))
             .items_center()
+            // 修复「按钮需要双击」: 根容器挂了 WindowControlArea::Drag (整窗 HTCAPTION),
+            // 而 Windows hit-test 回调 (gpui-pre window.rs on_hit_test_window_control)
+            // 只要 mouse_hit_test.ids 命中任一 Drag hitbox 就返回 HTCAPTION ——
+            // 按钮自身 hitbox 是 Normal 行为不阻断遍历, MouseDown 一路冒泡到根容器
+            // → OS 进入标题栏拖动/激活流程吞掉 click (首击仅激活窗口, 故需双击).
+            // occlude() = HitboxBehavior::BlockMouse: hit_test 遍历到此处即 break,
+            // 根容器的 Drag hitbox 不再进入 ids → 按钮区域走 HTCLIENT 正常单击路径.
+            .occlude()
             .child(
                 Button::new("reset")
                     .ghost()
@@ -904,6 +912,9 @@ impl Render for AppView {
             .left_0()
             .right_0()
             .h(px(64.))
+            // 同 button_row: 顶栏按钮区域阻断根容器 Drag hitbox, 保证单击生效
+            // (代价: 顶部 64px 不可拖窗 —— 该区域本就是窗口控制区).
+            .occlude()
             .id("navbar-hover-strip")
             .on_hover(cx.listener(
                 |this: &mut Self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>| {
